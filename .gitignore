@@ -1,0 +1,7 @@
+# Exclude presentation, standalone bundle, build helpers, and OS files
+*.pptx
+RIS_City_Studio_Standalone.html
+build_standalone.py
+build_pptx.py
+.DS_Store
+__pycache__/

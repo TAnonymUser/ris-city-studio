@@ -1,0 +1,361 @@
+import { WORLD_W, WORLD_H } from './scenarios.js';
+
+export const WEATHER_PRESETS = {
+  clear: {
+    label: 'Clear',
+    icon: '☀',
+    windSpeed: 2.0,
+    windAngleDeg: 45,
+    precip: 0.0,
+    type: 'clear',
+    skyRgb: [0.020, 0.035, 0.071],
+    fogRgb: [0.020, 0.035, 0.071],
+    fogStrength: 0.70,
+    ambientMult: 1.0
+  },
+  windy: {
+    label: 'Windy',
+    icon: '💨',
+    windSpeed: 15.0,
+    windAngleDeg: 35,
+    precip: 0.0,
+    type: 'windy',
+    skyRgb: [0.028, 0.048, 0.088],
+    fogRgb: [0.032, 0.055, 0.098],
+    fogStrength: 0.78,
+    ambientMult: 0.96
+  },
+  rain: {
+    label: 'Rain',
+    icon: '🌧',
+    windSpeed: 9.0,
+    windAngleDeg: 65,
+    precip: 0.65,
+    type: 'rain',
+    skyRgb: [0.024, 0.038, 0.068],
+    fogRgb: [0.035, 0.052, 0.085],
+    fogStrength: 0.92,
+    ambientMult: 0.82
+  },
+  snow: {
+    label: 'Snow',
+    icon: '❄',
+    windSpeed: 10.5,
+    windAngleDeg: 115,
+    precip: 0.70,
+    type: 'snow',
+    skyRgb: [0.055, 0.078, 0.125],
+    fogRgb: [0.085, 0.115, 0.175],
+    fogStrength: 1.05,
+    ambientMult: 1.08
+  },
+  storm: {
+    label: 'Storm',
+    icon: '⛈',
+    windSpeed: 19.5,
+    windAngleDeg: 50,
+    precip: 1.0,
+    type: 'storm',
+    skyRgb: [0.015, 0.022, 0.045],
+    fogRgb: [0.024, 0.034, 0.062],
+    fogStrength: 1.15,
+    ambientMult: 0.70
+  }
+};
+
+export function createWeatherState() {
+  return {
+    preset: 'clear',
+    type: 'clear',
+    windSpeed: 2.0,       // m/s at 10m reference altitude
+    windAngleDeg: 45,     // direction wind blows TOWARD (degrees in world XY)
+    precip: 0.0,          // 0..1 intensity
+    lightningFlash: 0.0   // 0..1 instantaneous storm lightning flash
+  };
+}
+
+export function applyWeatherPreset(weather, key) {
+  const p = WEATHER_PRESETS[key] || WEATHER_PRESETS.clear;
+  weather.preset = key;
+  weather.type = p.type;
+  weather.windSpeed = p.windSpeed;
+  weather.windAngleDeg = p.windAngleDeg;
+  weather.precip = p.precip;
+}
+
+/**
+ * Compute local 3D turbulent wind vector (wx, wy, wz) at position (x, y, z) and time t.
+ * Includes atmospheric boundary-layer altitude shear (wind is stronger higher up above rooftops).
+ */
+export function getLocalWind3D(x, y, z, timeSec, weather) {
+  const baseSpeed = weather.windSpeed || 0;
+  if (baseSpeed < 0.05) return { wx: 0, wy: 0, wz: 0, gustMag: 0 };
+
+  const rad = ((weather.windAngleDeg || 0) * Math.PI) / 180;
+  // Wind shear profile: stronger at UAV altitudes (25-45m) than street level
+  const altFactor = Math.pow(Math.max(0.4, z / 12.0), 0.24);
+  const steady = baseSpeed * altFactor;
+
+  // Multi-frequency turbulent gusts & urban building-wake eddies
+  const g1 = Math.sin(timeSec * 1.45 + x * 0.06 + y * 0.04);
+  const g2 = Math.cos(timeSec * 2.75 - x * 0.09 + z * 0.12);
+  const g3 = Math.sin(timeSec * 4.1 + y * 0.11 - z * 0.08);
+
+  const turbScale = baseSpeed * (weather.type === 'storm' ? 0.42 : 0.28);
+  const alongGust = (g1 * 0.55 + g2 * 0.45) * turbScale;
+  const crossGust = (g2 * 0.6 + g3 * 0.4) * turbScale * 0.72;
+  const vertGust = (g3 * 0.65 + g1 * 0.35) * turbScale * 0.42;
+
+  const cosA = Math.cos(rad);
+  const sinA = Math.sin(rad);
+  const totalAlong = steady + alongGust;
+
+  const wx = totalAlong * cosA - crossGust * sinA;
+  const wy = totalAlong * sinA + crossGust * cosA;
+  const wz = vertGust;
+
+  return { wx, wy, wz, gustMag: Math.hypot(wx, wy, wz) };
+}
+
+/**
+ * Compute RF weather propagation impacts (ITU-R P.838-inspired rain/snow fade + scattering + wind Doppler).
+ * Scales realistically with carrier frequency: mild at 2.4/3.5 GHz, severe at 28 GHz mmWave!
+ */
+export function getWeatherRfFactors(freqGhz, weather) {
+  const isMmWave = freqGhz > 10;
+  const isRain = weather.type === 'rain' || weather.type === 'storm';
+  const isSnow = weather.type === 'snow';
+  const precip = weather.precip || 0;
+  const wind = weather.windSpeed || 0;
+
+  // Specific attenuation in dB per 100 meters (calibrated so rain/snow effects are physically ordered & visible):
+  // 28 GHz mmWave suffers dramatically stronger hydrometeor attenuation than sub-6 GHz.
+  let attenPer100mDb = 0;
+  if (isRain && precip > 0.01) {
+    attenPer100mDb = isMmWave
+      ? (6.5 + 11.5 * precip) * precip    // up to ~18 dB / 100m in extreme mmWave storm
+      : (1.2 + 2.6 * precip) * precip;    // up to ~3.8 dB / 100m at 3.5 GHz
+  } else if (isSnow && precip > 0.01) {
+    // Wet snow causes noticeable absorption & heavy scattering
+    attenPer100mDb = isMmWave
+      ? (5.0 + 8.5 * precip) * precip     // up to ~13.5 dB / 100m at 28 GHz
+      : (1.0 + 2.1 * precip) * precip;    // up to ~3.1 dB / 100m at 3.5 GHz
+  }
+
+  // Wet foliage & snow-laden canopy increases tree attenuation
+  const foliageMult = 1.0 + precip * (isSnow ? 0.65 : isRain ? 0.50 : 0.0);
+
+  // Hydrometeor scattering & wind-blown foliage increase small-scale fading & Doppler speed
+  const fadingBoost = 1.0 + precip * (isSnow ? 0.45 : 0.35) + Math.min(0.35, wind * 0.018);
+  const windDopplerAdd = wind * 0.09 + precip * (isSnow ? 0.45 : 0.75);
+
+  return {
+    attenPer100mDb,
+    foliageMult,
+    fadingBoost,
+    windDopplerAdd
+  };
+}
+
+/**
+ * Compute extra beam-pointing misalignment loss (dB) on a UAV-mounted RIS or BS due to wind-induced tilt/wobble.
+ * Narrower beams (more RIS elements Nx) are more sensitive to drone roll/pitch jitter!
+ */
+export function computeUavPointingLossDb(uav, nx, freqGhz) {
+  if (!uav) return 0;
+  const tilt = uav.tiltRad || 0;
+  if (tilt < 0.01) return 0;
+  // Sensitivity scales with horizontal array size Nx and carrier frequency
+  const beamSensitivity = Math.sqrt(Math.max(4, nx) / 8) * (freqGhz > 10 ? 1.55 : 1.0);
+  // Up to ~12 dB loss under extreme storm buffeting
+  return Math.min(13.0, 26.0 * tilt * tilt * beamSensitivity);
+}
+
+/**
+ * Step realistic 3D aerodynamic quadcopter physics for a single UAV:
+ * - Wind drift & turbulent gusts
+ * - Onboard PID stabilizer fighting wind (causes realistic pitch/roll tilt into wind + hover offset)
+ * - Rain/snow aerodynamic drag slowing max cruise speed
+ * - Vertical altitude bobbing in turbulence
+ */
+export function stepUavAerodynamics(uav, dt, world, params, weather, manualCmd) {
+  if (uav.vx == null) {
+    uav.vx = 0; uav.vy = 0; uav.vz = 0;
+    uav.pitch = 0; uav.roll = 0; uav.tiltRad = 0;
+    uav.targetZ = uav.z || 28;
+  }
+
+  // Sync desired altitude targetZ if user dragged altitude slider
+  if (uav._altSliderDirty) {
+    uav.targetZ = uav.z;
+    uav._altSliderDirty = false;
+  }
+
+  const wind = getLocalWind3D(uav.x, uav.y, uav.z, params.animTime, weather);
+  const precipDrag = 1.0 + (weather.precip || 0) * (weather.type === 'snow' ? 0.45 : 0.28);
+
+  // Desired target point based on flight mode or manual input
+  let axCmd = 0, ayCmd = 0, azCmd = 0;
+
+  if (manualCmd && (manualCmd.fx !== 0 || manualCmd.fy !== 0 || manualCmd.dz !== 0)) {
+    const maxManualSpd = 15.5 / precipDrag;
+    const desVx = manualCmd.fx * maxManualSpd;
+    const desVy = manualCmd.fy * maxManualSpd;
+    axCmd = (desVx - uav.vx) * 4.2;
+    ayCmd = (desVy - uav.vy) * 4.2;
+    uav.targetZ = Math.max(10, Math.min(46, uav.targetZ + manualCmd.dz * 12.5 * dt));
+    uav.orbitCenter = { x: uav.x, y: uav.y };
+    if (Math.hypot(manualCmd.fx, manualCmd.fy) > 0.05) {
+      uav.heading = Math.atan2(manualCmd.fy, manualCmd.fx);
+    }
+  } else if (params.trafficEnabled) {
+    let goalX = uav.orbitCenter ? uav.orbitCenter.x : uav.x;
+    let goalY = uav.orbitCenter ? uav.orbitCenter.y : uav.y;
+
+    if (uav.flightMode === 'orbit') {
+      const orbitRate = 0.45 / precipDrag;
+      uav.orbitPhase = (uav.orbitPhase || 0) + dt * orbitRate;
+      const c = uav.orbitCenter || { x: uav.x, y: uav.y };
+      const r = uav.orbitRadius || 12;
+      goalX = Math.max(8, Math.min(WORLD_W - 8, c.x + Math.cos(uav.orbitPhase) * r));
+      goalY = Math.max(8, Math.min(WORLD_H - 8, c.y + Math.sin(uav.orbitPhase) * r * 0.72));
+    } else if (uav.flightMode === 'follow' && world.receivers[0]) {
+      goalX = world.receivers[0].x;
+      goalY = world.receivers[0].y;
+    } else if (uav.flightMode === 'manual') {
+      // Hold current spot with damped brake
+      goalX = uav.x;
+      goalY = uav.y;
+    }
+
+    // PD position controller (finite stiffness -> strong wind genuinely pushes UAV downwind!)
+    const kp = uav.flightMode === 'manual' ? 0.0 : 2.1;
+    const kd = 2.4;
+    axCmd = (goalX - uav.x) * kp - uav.vx * kd;
+    ayCmd = (goalY - uav.y) * kp - uav.vy * kd;
+
+    if (Math.hypot(uav.vx, uav.vy) > 0.6) {
+      uav.heading = Math.atan2(uav.vy, uav.vx);
+    }
+  } else {
+    // Even when traffic paused, still damp velocity cleanly
+    axCmd = -uav.vx * 3.5;
+    ayCmd = -uav.vy * 3.5;
+  }
+
+  // Altitude PID controller
+  azCmd = (uav.targetZ - uav.z) * 3.8 - uav.vz * 2.8;
+
+  // Aerodynamic wind drag force pushing the UAV!
+  const relWx = wind.wx - uav.vx;
+  const relWy = wind.wy - uav.vy;
+  const relWz = wind.wz - uav.vz;
+  const dragCoeff = 0.42 * precipDrag;
+  // Snow/rain downdraft adds subtle downward push
+  const precipDown = -(weather.precip || 0) * (weather.type === 'snow' ? 1.8 : 2.6);
+
+  const ax = axCmd + relWx * dragCoeff;
+  const ay = ayCmd + relWy * dragCoeff;
+  const az = azCmd + relWz * dragCoeff * 0.75 + precipDown;
+
+  // Clamp thrust acceleration for realism
+  const clampA = (v, lim) => Math.max(-lim, Math.min(lim, v));
+  uav.vx += clampA(ax, 22) * dt;
+  uav.vy += clampA(ay, 22) * dt;
+  uav.vz += clampA(az, 14) * dt;
+
+  // Velocity caps
+  const maxSpd = 20 / precipDrag;
+  const hSpd = Math.hypot(uav.vx, uav.vy);
+  if (hSpd > maxSpd) {
+    uav.vx = (uav.vx / hSpd) * maxSpd;
+    uav.vy = (uav.vy / hSpd) * maxSpd;
+  }
+
+  uav.x = Math.max(4, Math.min(WORLD_W - 4, uav.x + uav.vx * dt));
+  uav.y = Math.max(4, Math.min(WORLD_H - 4, uav.y + uav.vy * dt));
+  uav.z = Math.max(8, Math.min(48, uav.z + uav.vz * dt));
+
+  // Realistic quadcopter attitude (pitch & roll tilt into thrust/wind + gust vibration!)
+  const gustVibX = Math.sin(params.animTime * 9.5 + uav.x * 0.3) * weather.windSpeed * 0.008;
+  const gustVibY = Math.cos(params.animTime * 11.2 + uav.y * 0.3) * weather.windSpeed * 0.008;
+  const desiredTiltX = Math.max(-0.42, Math.min(0.42, (axCmd - relWx * 0.22) * 0.028 + gustVibX));
+  const desiredTiltY = Math.max(-0.42, Math.min(0.42, (ayCmd - relWy * 0.22) * 0.028 + gustVibY));
+
+  const attK = 1 - Math.exp(-dt * 10);
+  uav.pitch += (desiredTiltX - uav.pitch) * attK;
+  uav.roll += (desiredTiltY - uav.roll) * attK;
+  uav.tiltRad = Math.hypot(uav.pitch, uav.roll);
+  uav.windLoad = wind.gustMag;
+
+  return Math.hypot(uav.vx, uav.vy, uav.vz) > 0.05 || uav.tiltRad > 0.015;
+}
+
+/**
+ * Lightweight 3D particle system for Rain streaks, swirling Snowflakes, and Wind air-streamlines.
+ */
+export class WeatherParticles {
+  constructor(count = 420) {
+    this.count = count;
+    this.items = Array.from({ length: count }, (_, i) => ({
+      x: (Math.random() - 0.5) * (WORLD_W + 30),
+      y: Math.random() * 54,
+      z: (Math.random() - 0.5) * (WORLD_H + 30),
+      phase: Math.random() * Math.PI * 2,
+      speedScale: 0.75 + Math.random() * 0.55,
+      id: i
+    }));
+  }
+
+  step(dt, weather, animTime) {
+    // Occasional dramatic lightning flicker during severe Storm
+    if (weather.type === 'storm') {
+      weather.lightningFlash = Math.max(0, weather.lightningFlash - dt * 3.8);
+      if (Math.random() < dt * 0.22) {
+        weather.lightningFlash = 0.85 + Math.random() * 0.15;
+      }
+    } else {
+      weather.lightningFlash = 0;
+    }
+
+    const rad = ((weather.windAngleDeg || 0) * Math.PI) / 180;
+    const wx = Math.cos(rad) * (weather.windSpeed || 0);
+    const wz = Math.sin(rad) * (weather.windSpeed || 0);
+
+    const isRain = weather.type === 'rain' || weather.type === 'storm';
+    const isSnow = weather.type === 'snow';
+    const isWindy = weather.type === 'windy' || (weather.windSpeed >= 8 && !isRain && !isSnow);
+
+    if (!isRain && !isSnow && !isWindy) return;
+
+    const halfW = WORLD_W * 0.5 + 15;
+    const halfH = WORLD_H * 0.5 + 15;
+
+    for (let i = 0; i < this.count; i++) {
+      const p = this.items[i];
+      if (isRain) {
+        p.x += wx * 0.9 * dt * p.speedScale;
+        p.z += wz * 0.9 * dt * p.speedScale;
+        p.y -= (34 + weather.precip * 18) * dt * p.speedScale;
+      } else if (isSnow) {
+        const swirl = Math.sin(animTime * 2.4 + p.phase) * 2.8;
+        const swirlZ = Math.cos(animTime * 2.1 + p.phase * 1.3) * 2.8;
+        p.x += (wx * 0.72 + swirl) * dt * p.speedScale;
+        p.z += (wz * 0.72 + swirlZ) * dt * p.speedScale;
+        p.y -= (4.8 + weather.precip * 3.4) * dt * p.speedScale;
+      } else {
+        // Horizontal wind streamlines
+        p.x += wx * 1.65 * dt * p.speedScale;
+        p.z += wz * 1.65 * dt * p.speedScale;
+        p.y += Math.sin(animTime * 3.0 + p.phase) * 0.9 * dt;
+      }
+
+      if (p.y < 0.2) p.y = 48 + Math.random() * 8;
+      if (p.y > 56) p.y = 4 + Math.random() * 20;
+      if (p.x < -halfW) p.x += halfW * 2;
+      if (p.x > halfW) p.x -= halfW * 2;
+      if (p.z < -halfH) p.z += halfH * 2;
+      if (p.z > halfH) p.z -= halfH * 2;
+    }
+  }
+}

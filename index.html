@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RIS City Studio — 3D Smart-City Multi-RIS, UAV &amp; Mobility Simulator</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+            <rect x="2" y="2" width="5" height="5" rx="1" fill="#38bdf8"/>
+            <rect x="9.5" y="2" width="5" height="5" rx="1" fill="#a78bfa"/>
+            <rect x="17" y="2" width="5" height="5" rx="1" fill="#f472b6"/>
+            <rect x="2" y="9.5" width="5" height="5" rx="1" fill="#a78bfa"/>
+            <rect x="9.5" y="9.5" width="5" height="5" rx="1" fill="#34d399"/>
+            <rect x="17" y="9.5" width="5" height="5" rx="1" fill="#38bdf8"/>
+            <rect x="2" y="17" width="5" height="5" rx="1" fill="#f59e0b"/>
+            <rect x="9.5" y="17" width="5" height="5" rx="1" fill="#38bdf8"/>
+            <rect x="17" y="17" width="5" height="5" rx="1" fill="#34d399"/>
+          </svg>
+        </div>
+        <div>
+          <h1>RIS City Studio</h1>
+          <span class="subtitle">3D Smart-City Multi-RIS • UAV Drones • Cars &amp; Pedestrians</span>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <div class="view-switch" role="group" aria-label="Viewport mode">
+          <button id="btnView2D" class="view-btn">2D Map</button>
+          <button id="btnView3D" class="view-btn active">3D View</button>
+        </div>
+
+        <div class="control-pill">
+          <label for="scenarioSelect">City</label>
+          <select id="scenarioSelect">
+            <option value="downtown">Smart-City Downtown</option>
+            <option value="highway">Highway Canyon + UAV</option>
+            <option value="park">Central Park &amp; Foliage</option>
+            <option value="midtown">Dense Midtown (2 RIS)</option>
+          </select>
+        </div>
+
+        <button id="btnRandomCity" class="btn btn-icon" title="Generate a new random smart city">🎲</button>
+
+        <div class="deploy-group" title="Deploy new entities into the city">
+          <button class="btn btn-deploy" data-add="tx" title="Add Base Station Transmitter">+ Tx</button>
+          <button class="btn btn-deploy" data-add="ris" title="Add Ground/Facade RIS Panel">+ RIS</button>
+          <button class="btn btn-deploy btn-uav" data-add="uav" title="Add Flying Drone / UAV (Aerial RIS or BS)">+ UAV</button>
+          <button class="btn btn-deploy btn-rx" data-add="car" title="Add Car Receiver">+ 🚗</button>
+          <button class="btn btn-deploy btn-rx" data-add="person" title="Add Pedestrian Receiver">+ 🚶</button>
+          <button class="btn btn-deploy" data-add="tree" title="Add Tree (click map to plant)">+ 🌳</button>
+          <button class="btn btn-deploy" id="btnAddBuilding" title="Draw new building on 2D map">+ 🏢</button>
+        </div>
+
+        <button id="btnCycleLights" class="btn btn-secondary" title="Immediately switch all intersection traffic lights (EW ↔ NS)">
+          🚦 Switch Lights
+        </button>
+
+        <button id="btnTraffic" class="btn btn-accent running" title="Toggle autonomous car driving, pedestrian walking & UAV patrol">
+          <span id="trafficIcon">⏸</span> Traffic &amp; Flight
+        </button>
+      </div>
+    </header>
+
+    <!-- Main 3-Column Workspace -->
+    <main class="workspace">
+      <!-- Left Sidebar -->
+      <aside class="panel panel-left">
+        <!-- Entity Selector & Movement Inspector -->
+        <section class="card inspector-card">
+          <div class="card-header">
+            <h2>Entity &amp; Movement Control</h2>
+            <span class="badge" id="selectedBadge">CAR</span>
+          </div>
+
+          <div class="entity-chips" id="entityChips"></div>
+          <div id="entityInspector" class="inspector-body"></div>
+        </section>
+
+        <!-- Weather & Aerodynamics Physics -->
+        <section class="card weather-card">
+          <div class="card-header">
+            <h2>Weather &amp; Wind Physics</h2>
+            <span class="badge badge-weather" id="weatherBadge">☀ CLEAR</span>
+          </div>
+
+          <div class="weather-grid" id="weatherGrid">
+            <button class="weather-btn active" data-weather="clear">☀ Clear</button>
+            <button class="weather-btn" data-weather="windy">💨 Windy</button>
+            <button class="weather-btn" data-weather="rain">🌧 Rain</button>
+            <button class="weather-btn" data-weather="snow">❄ Snow</button>
+            <button class="weather-btn" data-weather="storm">⛈ Storm</button>
+          </div>
+
+          <div class="slider-group">
+            <div class="slider-label">
+              <span>Wind Speed (Air Gusts)</span>
+              <span class="mono" id="windSpeedVal">2 m/s</span>
+            </div>
+            <input type="range" id="windSpeedSlider" min="0" max="22" step="0.5" value="2" />
+          </div>
+
+          <div class="slider-group">
+            <div class="slider-label">
+              <span>Wind Direction</span>
+              <span class="mono" id="windDirVal">45° (SE)</span>
+            </div>
+            <input type="range" id="windDirSlider" min="0" max="360" step="5" value="45" />
+          </div>
+
+          <div class="slider-group">
+            <div class="slider-label">
+              <span>Rain / Snow Intensity</span>
+              <span class="mono" id="precipVal">0%</span>
+            </div>
+            <input type="range" id="precipSlider" min="0" max="100" step="5" value="0" />
+          </div>
+
+          <div class="weather-rf-impact">
+            <span>Atm Fade: <strong class="mono" id="weatherAtmVal">0.0 dB/100m</strong></span>
+            <span>UAV Jitter: <strong class="mono" id="weatherJitterVal">-0.0 dB</strong></span>
+          </div>
+        </section>
+
+        <!-- RIS Operating Mode -->
+        <section class="card">
+          <div class="card-header">
+            <h2>RIS Operating Mode</h2>
+            <span class="badge" id="risStatusBadge">ACTIVE</span>
+          </div>
+
+          <div class="mode-grid" id="risModeGrid">
+            <button class="mode-btn" data-mode="off">
+              <span class="mode-title">RIS Off</span>
+              <span class="mode-desc">Baseline fading</span>
+            </button>
+            <button class="mode-btn" data-mode="specular">
+              <span class="mode-title">Passive Mirror</span>
+              <span class="mode-desc">Zero phase (Snell)</span>
+            </button>
+            <button class="mode-btn" data-mode="random">
+              <span class="mode-title">Random Phase</span>
+              <span class="mode-desc">Diffuse scatter</span>
+            </button>
+            <button class="mode-btn" data-mode="focus_selected">
+              <span class="mode-title">Track Selected</span>
+              <span class="mode-desc">Lock active Rx</span>
+            </button>
+            <button class="mode-btn" data-mode="rx1">
+              <span class="mode-title">Focus Rx1</span>
+              <span class="mode-desc">Coherent beam</span>
+            </button>
+            <button class="mode-btn" data-mode="rx2">
+              <span class="mode-title">Focus Rx2</span>
+              <span class="mode-desc">Coherent beam</span>
+            </button>
+            <button class="mode-btn active" data-mode="dual">
+              <span class="mode-title">Multi-User</span>
+              <span class="mode-desc">Boost all Rx</span>
+            </button>
+            <button class="mode-btn" data-mode="subarray">
+              <span class="mode-title">Sub-Array Split</span>
+              <span class="mode-desc">Partitioned beams</span>
+            </button>
+            <button class="mode-btn mode-wide" data-mode="null_rx2">
+              <span class="mode-title">Focus Rx1 / Null Rx2</span>
+              <span class="mode-desc">Physical-layer interference cancellation</span>
+            </button>
+          </div>
+
+          <div class="slider-group" id="splitControlGroup">
+            <div class="slider-label">
+              <span>Beam Priority (Rx1 ↔ Rx2)</span>
+              <span class="mono" id="splitVal">50% / 50%</span>
+            </div>
+            <input type="range" id="splitSlider" min="0" max="100" value="50" />
+            <label class="checkbox-row compact">
+              <input type="checkbox" id="chkMaxMinFair" checked />
+              <span>Auto Max-Min SNR Fairness</span>
+            </label>
+          </div>
+        </section>
+
+        <!-- RIS Hardware -->
+        <section class="card">
+          <div class="card-header">
+            <h2>RIS Hardware</h2>
+          </div>
+
+          <div class="slider-group">
+            <div class="slider-label">
+              <span>Reflecting Elements (N)</span>
+              <span class="mono" id="elementsVal">256 (16×16)</span>
+            </div>
+            <input type="range" id="elementsSlider" min="0" max="4" step="1" value="2" />
+            <div class="range-ticks">
+              <span>16</span><span>64</span><span>256</span><span>512</span><span>1024</span>
+            </div>
+          </div>
+
+          <div class="slider-group">
+            <div class="slider-label">
+              <span>Phase Quantization</span>
+              <span class="mono" id="quantVal">Continuous</span>
+            </div>
+            <select id="quantSelect" class="full-select">
+              <option value="0" selected>Continuous (Ideal ∞-bit)</option>
+              <option value="3">3-bit (8 states)</option>
+              <option value="2">2-bit (4 states)</option>
+              <option value="1">1-bit (2 states: 0, π)</option>
+            </select>
+          </div>
+
+          <div class="phase-strip-container">
+            <div class="slider-label">
+              <span id="phaseStripLabel">RIS 1 Phase Profile θₙ</span>
+              <span class="mono small">0 → 2π</span>
+            </div>
+            <canvas id="phaseCanvas" width="260" height="34"></canvas>
+          </div>
+        </section>
+
+        <!-- RF Channel & Visuals -->
+        <section class="card">
+          <div class="card-header">
+            <h2>RF Channel &amp; Environment</h2>
+          </div>
+
+          <div class="slider-group">
+            <div class="slider-label">
+              <span>Carrier Frequency (fᶜ)</span>
+              <span class="mono" id="freqVal">3.5 GHz (5G)</span>
+            </div>
+            <select id="freqSelect" class="full-select">
+              <option value="2.4">2.4 GHz (Sub-6 / Wi-Fi)</option>
+              <option value="3.5" selected>3.5 GHz (5G Mid-Band)</option>
+              <option value="28">28 GHz (mmWave 5G/6G)</option>
+            </select>
+          </div>
+
+          <div class="slider-group">
+            <div class="slider-label">
+              <span>Base Station Power (Pᵗ)</span>
+              <span class="mono" id="txPowerVal">30 dBm</span>
+            </div>
+            <input type="range" id="txPowerSlider" min="15" max="43" step="1" value="30" />
+          </div>
+
+          <div class="slider-group">
+            <div class="slider-label">
+              <span>Multipath Fading Intensity</span>
+              <span class="mono" id="fadingVal">Medium</span>
+            </div>
+            <input type="range" id="fadingSlider" min="0" max="100" step="5" value="65" />
+          </div>
+
+          <div class="toggle-list">
+            <label class="checkbox-row">
+              <input type="checkbox" id="chkDynamicFading" checked />
+              <span>Time-Varying Fast Fading (Doppler)</span>
+            </label>
+            <label class="checkbox-row">
+              <input type="checkbox" id="chkFoliage" checked />
+              <span>Tree Foliage Attenuation</span>
+            </label>
+            <label class="checkbox-row">
+              <input type="checkbox" id="chkHeatmap" checked />
+              <span>RF Signal Coverage Heatmap</span>
+            </label>
+            <label class="checkbox-row">
+              <input type="checkbox" id="chkRays" checked />
+              <span>Multipath, RIS &amp; UAV Ray Tracing</span>
+            </label>
+            <label class="checkbox-row">
+              <input type="checkbox" id="chkBeamPattern" checked />
+              <span>RIS Polar Array Pattern</span>
+            </label>
+          </div>
+        </section>
+      </aside>
+
+      <!-- Center Viewport -->
+      <section class="viewport-container">
+        <div class="canvas-toolbar">
+          <div class="legend-inline">
+            <span class="legend-item"><i class="dot dot-tx"></i> Tx (<span id="cntTx">1</span>)</span>
+            <span class="legend-item"><i class="dot dot-ris"></i> RIS (<span id="cntRis">1</span>)</span>
+            <span class="legend-item"><i class="dot dot-uav"></i> UAV (<span id="cntUav">1</span>)</span>
+            <span class="legend-item"><i class="dot dot-rx"></i> Cars &amp; People (<span id="cntRx">2</span>)</span>
+            <span class="legend-item"><i class="dot dot-tree"></i> Trees (<span id="cntTree">0</span>)</span>
+          </div>
+          <div class="hint-text" id="interactionHint">
+            Orbit: Left-drag • Pan: Shift/Right-drag • Drive/Walk selected Car/Person/UAV: WASD or Arrow Keys
+          </div>
+        </div>
+
+        <div class="canvas-stage" id="canvasStage">
+          <canvas id="simCanvas" style="display: none;"></canvas>
+          <canvas id="simCanvas3D"></canvas>
+          <canvas id="hudCanvas3D"></canvas>
+
+          <!-- Floating 3D Camera Controls -->
+          <div class="cam-toolbar" id="camToolbar3D">
+            <button class="cam-btn active" data-preset="hero">Hero</button>
+            <button class="cam-btn" data-preset="street">Street</button>
+            <button class="cam-btn" data-preset="iso">Isometric</button>
+            <button class="cam-btn cam-btn-drone" data-preset="drone" title="First-Person View directly from the flying Drone/UAV">✈ Drone POV</button>
+            <button class="cam-btn" data-preset="top">Top</button>
+            <span class="cam-sep"></span>
+            <button class="cam-btn" id="btnAutoOrbit">↻ Orbit</button>
+          </div>
+
+          <!-- Floating Active Keyboard Control Banner -->
+          <div class="control-banner" id="controlBanner">
+            🚗 <strong>Car 1</strong> • Use <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / Arrows to drive • Alt+Click street to set destination
+          </div>
+
+          <!-- Floating Heatmap Colorbar -->
+          <div class="colorbar" id="colorbarOverlay">
+            <div class="colorbar-title">Rx Power (dBm)</div>
+            <div class="colorbar-body">
+              <div class="colorbar-labels">
+                <span>-40</span>
+                <span>-65</span>
+                <span>-90</span>
+                <span>-115</span>
+              </div>
+              <div class="colorbar-bar"></div>
+            </div>
+          </div>
+
+          <!-- Floating RF Field Probe -->
+          <div class="probe-readout" id="probeReadout">
+            Hover city streets to inspect local RF signal strength
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Sidebar: Telemetry & Fading Charts -->
+      <aside class="panel panel-right">
+        <section class="card highlight-card">
+          <div class="card-header">
+            <h2>Network Performance</h2>
+            <span class="badge badge-gain" id="sumGainBadge">1.0× Rate</span>
+          </div>
+          <div class="kpi-row">
+            <div class="kpi">
+              <span class="kpi-label">Total Sum-Rate</span>
+              <span class="kpi-value mono" id="sumRateVal">0.0 <small>Mbps</small></span>
+              <span class="kpi-sub mono" id="sumRateBase">Baseline: 0.0 Mbps</span>
+            </div>
+            <div class="kpi">
+              <span class="kpi-label">Avg RIS Gain</span>
+              <span class="kpi-value mono accent-cyan" id="avgGainVal">+0.0 <small>dB</small></span>
+              <span class="kpi-sub" id="activeSummary">1 Tx • 1 RIS • 1 UAV</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Dynamic Receiver Cards Container -->
+        <div id="rxCardsContainer" class="rx-cards-stack"></div>
+
+        <!-- Live Fading Waveform Chart -->
+        <section class="card chart-card">
+          <div class="card-header">
+            <h2>Live Fading &amp; Doppler History</h2>
+            <span class="chart-legend">Solid: Active • Dashed: No-RIS</span>
+          </div>
+          <canvas id="fadingChart" width="320" height="145"></canvas>
+        </section>
+
+        <!-- Throughput Comparison Bar Chart -->
+        <section class="card chart-card">
+          <div class="card-header">
+            <h2>Throughput: No-RIS vs. Active</h2>
+            <span class="mono small muted">Mbps</span>
+          </div>
+          <canvas id="barChart" width="320" height="110"></canvas>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
