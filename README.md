@@ -1,5 +1,7 @@
 # RIS City Studio — 3D Smart-City RIS & UAV Wireless Simulator
 
+![RIS City Studio 3D Simulation](assets/preview.jpg)
+
 **RIS City Studio** is an interactive, zero-dependency 3D WebGL & 2D wireless communications simulator demonstrating the capabilities of **Reconfigurable Intelligent Surfaces (RIS)** in realistic 6G smart-city environments.
 
 It models multi-transmitter, multi-RIS, and aerial drone (**UAV**) links serving moving **cars** and **pedestrians** across urban street canyons with buildings, trees, traffic rules, traffic lights, and dynamic weather physics.
