@@ -310,13 +310,20 @@ export class SimRenderer3D {
     this.cssH = 1;
 
     this.camera = {
-      mode: 'orbit', // 'orbit' | 'drone_pov'
+      mode: 'orbit', // 'orbit' | 'drone_pov' | 'car_pov'
       droneId: null,
       gimbalYaw: 2.35,
       gimbalPitch: -0.52,
       goalGimbalYaw: 2.35,
       goalGimbalPitch: -0.52,
       droneFov: 60,
+      carId: null,
+      carYawOffset: 0.0,
+      carPitch: 0.05,
+      goalCarYawOffset: 0.0,
+      goalCarPitch: 0.05,
+      carFov: 64,
+      smoothedCarHeading: 0.0,
       azimuth: 0.56,
       elevation: 0.56,
       distance: 132,
@@ -565,6 +572,21 @@ export class SimRenderer3D {
     return world.uavs[0];
   }
 
+  getPovCar(world, selectedId = null) {
+    if (!world || !world.receivers) return null;
+    const cars = world.receivers.filter((r) => r.rxType === 'car');
+    if (cars.length === 0) return null;
+    if (this.camera.carId) {
+      const exact = cars.find((c) => c.id === this.camera.carId);
+      if (exact) return exact;
+    }
+    if (selectedId) {
+      const selCar = cars.find((c) => c.id === selectedId);
+      if (selCar) return selCar;
+    }
+    return cars[0];
+  }
+
   setCameraPreset(preset, world, selectedId = null) {
     this.camera.autoOrbit = false;
     if (preset === 'drone') {
@@ -584,6 +606,21 @@ export class SimRenderer3D {
         this.camera.gimbalPitch = this.camera.goalGimbalPitch;
         this.camera.droneFov = 60;
         return uav;
+      }
+    }
+
+    if (preset === 'car') {
+      const car = this.getPovCar(world, selectedId);
+      if (car) {
+        this.camera.mode = 'car_pov';
+        this.camera.carId = car.id;
+        this.camera.carYawOffset = 0.0;
+        this.camera.goalCarYawOffset = 0.0;
+        this.camera.carPitch = 0.05;
+        this.camera.goalCarPitch = 0.05;
+        this.camera.carFov = 64;
+        this.camera.smoothedCarHeading = car.heading || 0;
+        return car;
       }
     }
 
@@ -615,9 +652,13 @@ export class SimRenderer3D {
   orbitBy(dAz, dEl) {
     this.camera.autoOrbit = false;
     if (this.camera.mode === 'drone_pov') {
-      // Smooth onboard drone gimbal pan & tilt!
       this.camera.goalGimbalYaw -= dAz * 1.15;
       this.camera.goalGimbalPitch = Math.max(-1.42, Math.min(0.32, this.camera.goalGimbalPitch - dEl * 0.95));
+      return;
+    }
+    if (this.camera.mode === 'car_pov') {
+      this.camera.goalCarYawOffset -= dAz * 1.15;
+      this.camera.goalCarPitch = Math.max(-0.65, Math.min(0.75, this.camera.goalCarPitch - dEl * 0.9));
       return;
     }
     this.camera.goalAzimuth += dAz;
@@ -629,11 +670,15 @@ export class SimRenderer3D {
       this.camera.droneFov = Math.max(32, Math.min(82, this.camera.droneFov * factor));
       return;
     }
+    if (this.camera.mode === 'car_pov') {
+      this.camera.carFov = Math.max(34, Math.min(84, this.camera.carFov * factor));
+      return;
+    }
     this.camera.goalDistance = Math.max(36, Math.min(245, this.camera.goalDistance * factor));
   }
 
   panBy(dxScreen, dyScreen) {
-    if (this.camera.mode === 'drone_pov') {
+    if (this.camera.mode === 'drone_pov' || this.camera.mode === 'car_pov') {
       this.orbitBy(-dxScreen * 0.005, dyScreen * 0.005);
       return;
     }
@@ -657,13 +702,12 @@ export class SimRenderer3D {
         this.camera.gimbalYaw += (this.camera.goalGimbalYaw - this.camera.gimbalYaw) * k;
         this.camera.gimbalPitch += (this.camera.goalGimbalPitch - this.camera.gimbalPitch) * k;
 
-        // Subtle wind-induced FPV cockpit shake & horizon bank
         const windRoll = (uav.roll || 0) * 0.42;
         const windPitch = (uav.pitch || 0) * 0.25;
         const yaw = this.camera.gimbalYaw;
         const pitch = Math.max(-1.48, Math.min(0.45, this.camera.gimbalPitch + windPitch));
 
-        const p3 = to3D(uav.x, uav.y, Math.max(4, (uav.z || 28) - 0.9));
+        const p3 = to3D(uav.x, uav.y, Math.max(2.0, (uav.z || 28) - 0.9));
         this.eyePos = p3;
 
         const lookDir = [
@@ -673,7 +717,6 @@ export class SimRenderer3D {
         ];
         const lookAtPt = [p3[0] + lookDir[0] * 30, p3[1] + lookDir[1] * 30, p3[2] + lookDir[2] * 30];
 
-        // Rolled up vector so you feel wind tilt inside the drone camera!
         const rX = -Math.sin(yaw), rZ = Math.cos(yaw);
         const upVec = [rX * Math.sin(windRoll), Math.cos(windRoll), rZ * Math.sin(windRoll)];
 
@@ -681,7 +724,44 @@ export class SimRenderer3D {
         const view = mat4LookAt(this.eyePos, lookAtPt, upVec);
         this.viewProj = mat4Mul(proj, view);
         this.invViewProj = mat4Invert(this.viewProj) || new Float32Array(16);
-        return uav;
+        return { povDrone: uav, povCar: null };
+      } else {
+        this.camera.mode = 'orbit';
+      }
+    }
+
+    if (this.camera.mode === 'car_pov') {
+      const car = this.getPovCar(world, selectedId);
+      if (car) {
+        this.camera.carId = car.id;
+        // Smooth shortest-arc angular tracking of the car's heading around street corners
+        let dHdg = (car.heading || 0) - this.camera.smoothedCarHeading;
+        dHdg = Math.atan2(Math.sin(dHdg), Math.cos(dHdg));
+        this.camera.smoothedCarHeading += dHdg * (1 - Math.exp(-dt * 15));
+
+        this.camera.carYawOffset += (this.camera.goalCarYawOffset - this.camera.carYawOffset) * k;
+        this.camera.carPitch += (this.camera.goalCarPitch - this.camera.carPitch) * k;
+
+        const hdg = this.camera.smoothedCarHeading;
+        const yaw = hdg + this.camera.carYawOffset;
+        const pitch = Math.max(-0.65, Math.min(0.75, this.camera.carPitch));
+
+        // Driver windshield eye position slightly forward of car center at realistic eye height (1.88m)
+        const p3 = to3D(car.x + Math.cos(hdg) * 0.35, car.y + Math.sin(hdg) * 0.35, 1.88);
+        this.eyePos = p3;
+
+        const lookDir = [
+          Math.cos(pitch) * Math.cos(yaw),
+          Math.sin(pitch),
+          Math.cos(pitch) * Math.sin(yaw)
+        ];
+        const lookAtPt = [p3[0] + lookDir[0] * 30, p3[1] + lookDir[1] * 30, p3[2] + lookDir[2] * 30];
+
+        const proj = mat4Perspective((this.camera.carFov * Math.PI) / 180, this.cssW / Math.max(1, this.cssH), 0.45, 540.0);
+        const view = mat4LookAt(this.eyePos, lookAtPt, [0, 1, 0]);
+        this.viewProj = mat4Mul(proj, view);
+        this.invViewProj = mat4Invert(this.viewProj) || new Float32Array(16);
+        return { povDrone: null, povCar: car };
       } else {
         this.camera.mode = 'orbit';
       }
@@ -708,7 +788,7 @@ export class SimRenderer3D {
     const view = mat4LookAt(this.eyePos, this.camera.target, [0, 1, 0]);
     this.viewProj = mat4Mul(proj, view);
     this.invViewProj = mat4Invert(this.viewProj) || new Float32Array(16);
-    return null;
+    return { povDrone: null, povCar: null };
   }
 
   projectToScreen(pos3D) {
@@ -791,8 +871,9 @@ export class SimRenderer3D {
     if (!this.gl) return;
     const gl = this.gl;
 
-    const povDrone = this.updateCamera(dt, world, uiState.selectedId);
+    const { povDrone, povCar } = this.updateCamera(dt, world, uiState.selectedId);
     const povDroneId = povDrone ? povDrone.id : null;
+    const povCarId = povCar ? povCar.id : null;
     this._uploadCityGroundTexture(world);
     this._uploadHeatmap(heatmap);
 
@@ -843,7 +924,7 @@ export class SimRenderer3D {
     this._buildTransmitters(litVerts, world.transmitters);
     this._buildRisesSolid(litVerts, world.rises, params);
     this._buildUavsSolid(litVerts, world.uavs, params, povDroneId);
-    this._buildReceiversSolid(litVerts, world.receivers, params);
+    this._buildReceiversSolid(litVerts, world.receivers, params, povCarId);
 
     if (litVerts.length > 0) {
       const litArr = new Float32Array(litVerts);
@@ -884,7 +965,7 @@ export class SimRenderer3D {
     }
     this._buildTrafficLightGlows(triVerts, world.trafficNet);
     this._buildUavEffects(triVerts, lineVerts, world.uavs, telemetry, params, povDroneId);
-    this._buildNodeGlows(triVerts, lineVerts, world, params, uiState);
+    this._buildNodeGlows(triVerts, lineVerts, world, params, uiState, povCarId);
 
     if (params.showBeamPattern && polarPatterns && params.risMode !== 'off') {
       for (const item of polarPatterns) {
@@ -893,7 +974,7 @@ export class SimRenderer3D {
       }
     }
     if (params.showRays && telemetry) {
-      this._buildRays3D(triVerts, lineVerts, world, params, telemetry);
+      this._buildRays3D(triVerts, lineVerts, world, params, telemetry, povCarId);
     }
     if (weatherParticles) {
       this._buildWeatherParticles3D(triVerts, lineVerts, weatherParticles, weather);
@@ -925,8 +1006,8 @@ export class SimRenderer3D {
     gl.depthMask(true);
     gl.disable(gl.BLEND);
 
-    // --- 4. Crisp 2D Projected HUD Tags + FPV Drone Cockpit HUD ---
-    this._drawHudOverlay(world, params, telemetry, uiState, povDrone);
+    // --- 4. Crisp 2D Projected HUD Tags + FPV Drone / Driver Car Cockpit HUD ---
+    this._drawHudOverlay(world, params, telemetry, uiState, povDrone, povCar);
   }
 
   _pushBox(out, cx, cy, cz, sx, sy, sz, sideCol, topCol, style = 0) {
@@ -1167,16 +1248,35 @@ export class SimRenderer3D {
     }
   }
 
-  _buildReceiversSolid(out, receivers, params) {
+  _buildReceiversSolid(out, receivers, params, povCarId = null) {
     for (const rx of receivers) {
       const p = to3D(rx.x, rx.y, 0);
       const col = hexToRgb01(rx.color);
       const bright = [Math.min(1, col[0] + 0.22), Math.min(1, col[1] + 0.22), Math.min(1, col[2] + 0.22)];
-      const hdg = rx.heading || 0;
+      const hdg = rx.id === povCarId ? this.camera.smoothedCarHeading : (rx.heading || 0);
       const uF = [Math.cos(hdg), 0, Math.sin(hdg)];
       const uR = [-Math.sin(hdg), 0, Math.cos(hdg)];
 
       if (rx.rxType === 'car') {
+        if (rx.id === povCarId) {
+          // Driver POV: hide cabin so windshield view is crystal-clear; show sleek front hood when looking forward!
+          if (Math.abs(this.camera.carYawOffset) < 1.15) {
+            this._pushOrientedBox(
+              out,
+              [p[0] + uF[0] * 1.48, 0.90, p[2] + uF[2] * 1.48],
+              uF, uR, 1.45, 2.05, 0.72, col, bright
+            );
+            for (const sr of [-0.65, 0.65]) {
+              this._pushOrientedBox(
+                out,
+                [p[0] + uF[0] * 2.22 + uR[0] * sr, 0.95, p[2] + uF[2] * 2.22 + uR[2] * sr],
+                uF, uR, 0.15, 0.42, 0.28,
+                [1.0, 0.95, 0.55], [1.0, 0.98, 0.75]
+              );
+            }
+          }
+          continue;
+        }
         // Sleek 3D Car: chassis, cabin, windshield, wheels, headlights, taillights
         // Lower car body
         this._pushOrientedBox(out, [p[0], 0.95, p[2]], uF, uR, 4.4, 2.1, 0.95, col, bright);
@@ -1316,11 +1416,15 @@ export class SimRenderer3D {
 
       // Vertical altitude drop-line & ground footprint marker (helpful even in Drone POV to see nadir!)
       const ground = [p[0], 0.22, p[2]];
+      const markCol = uav.halted ? [1.0, 0.24, 0.24] : accent;
       if (!isHost) {
-        this._pushDashedLine(lineOut, ground, [p[0], p[1] - 0.8, p[2]], [...accent, 0.48], 1.8);
+        this._pushDashedLine(lineOut, ground, [p[0], p[1] - 0.8, p[2]], [...markCol, 0.52], 1.8);
+        if (uav.halted) {
+          this._pushRing(lineOut, [p[0], p[1] + 0.4, p[2]], 3.6, 24, [1.0, 0.22, 0.22, 0.92]);
+        }
       }
-      this._pushDisc(triOut, ground, 2.8, 16, [...accent, 0.22]);
-      this._pushRing(lineOut, ground, 2.9, 20, [...accent, 0.62]);
+      this._pushDisc(triOut, ground, 2.8, 16, [...markCol, 0.24]);
+      this._pushRing(lineOut, ground, 2.9, 20, [...markCol, 0.72]);
     }
   }
 
@@ -1362,7 +1466,7 @@ export class SimRenderer3D {
     }
   }
 
-  _buildNodeGlows(triOut, lineOut, world, params, uiState) {
+  _buildNodeGlows(triOut, lineOut, world, params, uiState, povCarId = null) {
     // Pulsing RF rings on every Base Station
     for (const tx of world.transmitters) {
       const p = to3D(tx.x, tx.y, (tx.z || 18) + 0.6);
@@ -1395,7 +1499,7 @@ export class SimRenderer3D {
       this._pushDisc(triOut, g, rad, 18, [...rgb, isSel ? 0.45 : 0.25]);
       this._pushRing(lineOut, g, rad + (isSel ? 0.9 : 0.1), 24, [...rgb, isSel ? 1.0 : 0.78]);
 
-      if (rx.rxType === 'car' && rx.braking) {
+      if (rx.rxType === 'car' && rx.braking && rx.id !== povCarId) {
         const hdg = rx.heading || 0;
         const uF = [Math.cos(hdg), 0, Math.sin(hdg)];
         const uR = [-Math.sin(hdg), 0, Math.cos(hdg)];
@@ -1438,13 +1542,17 @@ export class SimRenderer3D {
     }
   }
 
-  _buildRays3D(triOut, lineOut, world, params, telemetry) {
+  _buildRays3D(triOut, lineOut, world, params, telemetry, povCarId = null) {
     const drawnIncident = new Set();
 
     for (let rIdx = 0; rIdx < telemetry.rxResults.length; rIdx++) {
       const res = telemetry.rxResults[rIdx];
       const rgbRx = hexToRgb01(res.rx.color);
-      const pRx = to3D(res.rx.x, res.rx.y, (res.rx.z || 1.6) + 0.7);
+      const isPovCar = povCarId && res.rx.id === povCarId;
+      const hdg = res.rx.heading || 0;
+      const pRx = isPovCar
+        ? to3D(res.rx.x - Math.cos(hdg) * 0.9, res.rx.y - Math.sin(hdg) * 0.9, 2.65)
+        : to3D(res.rx.x, res.rx.y, (res.rx.z || 1.6) + 0.7);
 
       for (const dl of res.directLinks) {
         const pTx = to3D(dl.tx.x, dl.tx.y, (dl.tx.z || 18) + 0.4);
@@ -1518,6 +1626,7 @@ export class SimRenderer3D {
       for (let i = 0; i < 3; i++) {
         const t = (animTime * 0.55 + i / 3) % 1;
         const pt = [a[0] + dx * t, a[1] + dy * t, a[2] + dz * t];
+        if (Math.hypot(pt[0] - this.eyePos[0], pt[1] - this.eyePos[1], pt[2] - this.eyePos[2]) < 3.2) continue;
         this._pushDiamond(triOut, pt, 0.68, [1, 1, 1, 0.95]);
         this._pushDiamond(triOut, pt, 1.18, [...rgb, 0.40]);
       }
@@ -1559,7 +1668,7 @@ export class SimRenderer3D {
     }
   }
 
-  _drawHudOverlay(world, params, telemetry, uiState, povDrone = null) {
+  _drawHudOverlay(world, params, telemetry, uiState, povDrone = null, povCar = null) {
     const ctx = this.hudCtx;
     ctx.save();
     ctx.scale(this.dpr, this.dpr);
@@ -1603,16 +1712,18 @@ export class SimRenderer3D {
     for (const uav of world.uavs) {
       if (povDrone && uav.id === povDrone.id) continue;
       const isBs = uav.role === 'bs';
+      const haltedTxt = uav.halted ? `🛑 ${uav.label} • HALTED (${uav.haltedObstacle || 'OBSTACLE'})` : `✈ ${uav.label} (${isBs ? 'BS' : 'RIS'} • ${uav.z.toFixed(0)}m)`;
       drawTag(
         to3D(uav.x, uav.y, (uav.z || 28) + 2.2),
-        `✈ ${uav.label} (${isBs ? 'BS' : 'RIS'} • ${uav.z.toFixed(0)}m)`,
-        isBs ? '#fb923c' : '#a78bfa',
+        haltedTxt,
+        uav.halted ? '#f87171' : (isBs ? '#fb923c' : '#a78bfa'),
         uiState.selectedId === uav.id
       );
     }
 
     const rxMap = new Map((telemetry ? telemetry.rxResults : []).map((r) => [r.rx.id, r]));
     for (const rx of world.receivers) {
+      if (povCar && rx.id === povCar.id) continue;
       const res = rxMap.get(rx.id);
       const icon = rx.rxType === 'car' ? '🚗' : '🚶';
       const dbm = res ? `${res.totalDbm.toFixed(0)} dBm` : '';
@@ -1622,6 +1733,10 @@ export class SimRenderer3D {
     // Aerospace FPV Cockpit HUD when riding inside Drone POV!
     if (povDrone) {
       this._drawDroneFpvHud(ctx, povDrone, params, telemetry);
+    }
+    // Connected-Vehicle AR Windshield HUD when driving in Car POV!
+    if (povCar) {
+      this._drawCarPovHud(ctx, povCar, params, telemetry);
     }
 
     ctx.restore();
@@ -1640,7 +1755,7 @@ export class SimRenderer3D {
 
     ctx.save();
     // Subtle corner FPV viewfinder brackets
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.42)';
+    ctx.strokeStyle = uav.halted ? 'rgba(248, 113, 113, 0.72)' : 'rgba(56, 189, 248, 0.42)';
     ctx.lineWidth = 1.6;
     const m = 24, b = 18;
     const corners = [
@@ -1657,7 +1772,7 @@ export class SimRenderer3D {
     ctx.translate(cx, cy);
     ctx.rotate(-(uav.roll || 0) * 0.65);
     const pitchOff = (this.camera.gimbalPitch + 0.5) * 42;
-    ctx.strokeStyle = 'rgba(52, 211, 153, 0.58)';
+    ctx.strokeStyle = uav.halted ? 'rgba(248, 113, 113, 0.65)' : 'rgba(52, 211, 153, 0.58)';
     ctx.lineWidth = 1.4;
     ctx.beginPath();
     ctx.moveTo(-88, pitchOff); ctx.lineTo(-26, pitchOff);
@@ -1669,7 +1784,7 @@ export class SimRenderer3D {
     ctx.restore();
 
     // Fixed Center Gimbal Reticle
-    ctx.strokeStyle = 'rgba(125, 211, 252, 0.78)';
+    ctx.strokeStyle = uav.halted ? 'rgba(248, 113, 113, 0.85)' : 'rgba(125, 211, 252, 0.78)';
     ctx.lineWidth = 1.3;
     ctx.beginPath();
     ctx.arc(cx, cy, 10, 0, Math.PI * 2);
@@ -1685,7 +1800,7 @@ export class SimRenderer3D {
     ctx.font = '700 10.5px "SF Mono", Menlo, monospace';
     const tw = ctx.measureText(topText).width + 20;
     ctx.fillStyle = 'rgba(7, 11, 20, 0.80)';
-    ctx.strokeStyle = 'rgba(167, 139, 250, 0.55)';
+    ctx.strokeStyle = uav.halted ? 'rgba(248, 113, 113, 0.75)' : 'rgba(167, 139, 250, 0.55)';
     ctx.lineWidth = 1.1;
     ctx.beginPath();
     ctx.roundRect(cx - tw * 0.5, 52, tw, 22, 6);
@@ -1696,6 +1811,24 @@ export class SimRenderer3D {
     ctx.textBaseline = 'middle';
     ctx.fillText(topText, cx, 63.5);
 
+    let nextBannerY = 80;
+    // Obstacle Collision Halt Alert Banner!
+    if (uav.halted) {
+      const obs = (uav.haltedObstacle || 'OBSTACLE').toUpperCase();
+      const haltMsg = `🛑 COLLISION HALT — BLOCKED BY ${obs}  •  STEER AWAY (WASD) OR CLIMB (E) TO CLEAR`;
+      const hw = ctx.measureText(haltMsg).width + 22;
+      ctx.fillStyle = 'rgba(127, 29, 29, 0.90)';
+      ctx.strokeStyle = '#f87171';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(cx - hw * 0.5, nextBannerY, hw, 22, 5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#fef2f2';
+      ctx.fillText(haltMsg, cx, nextBannerY + 11.5);
+      nextBannerY += 27;
+    }
+
     // Turbulence / Wind Tilt Warning Pill when gusts tilt the drone heavily
     if (tiltDeg > 5.5) {
       const jit = telemetry && telemetry.weatherInfo ? telemetry.weatherInfo.maxUavJitterDb : 0;
@@ -1704,12 +1837,84 @@ export class SimRenderer3D {
       ctx.fillStyle = 'rgba(127, 29, 29, 0.78)';
       ctx.strokeStyle = 'rgba(248, 113, 113, 0.72)';
       ctx.beginPath();
-      ctx.roundRect(cx - ww * 0.5, 80, ww, 20, 5);
+      ctx.roundRect(cx - ww * 0.5, nextBannerY, ww, 20, 5);
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = '#fecaca';
-      ctx.fillText(warn, cx, 90.5);
+      ctx.fillText(warn, cx, nextBannerY + 10.5);
     }
+
+    ctx.restore();
+  }
+
+  _drawCarPovHud(ctx, car, params, telemetry) {
+    const W = this.cssW;
+    const H = this.cssH;
+    const cx = W * 0.5;
+    const cy = H * 0.5;
+    const spdMs = car.currentSpeed || 0;
+    const spdKmh = spdMs * 3.6;
+    const hdgRad = (this.camera.smoothedCarHeading || car.heading || 0) + (this.camera.carYawOffset || 0);
+    let hdgDeg = Math.round((((hdgRad * 180) / Math.PI) + 90) % 360);
+    if (hdgDeg < 0) hdgDeg += 360;
+
+    const rxRes = telemetry && telemetry.rxResults
+      ? telemetry.rxResults.find((r) => r.rx.id === car.id)
+      : null;
+
+    ctx.save();
+
+    // Subtle Connected-Vehicle AR Windshield Brackets
+    ctx.strokeStyle = 'rgba(52, 211, 153, 0.42)';
+    ctx.lineWidth = 1.6;
+    const m = 24, b = 20;
+    const corners = [
+      [m, m, 1, 1], [W - m, m, -1, 1], [m, H - m, 1, -1], [W - m, H - m, -1, -1]
+    ];
+    for (const [x, y, sx, sy] of corners) {
+      ctx.beginPath();
+      ctx.moveTo(x + sx * b, y); ctx.lineTo(x, y); ctx.lineTo(x, y + sy * b);
+      ctx.stroke();
+    }
+
+    // Subtle AR Lane / Road Horizon Guide Lines in lower windshield when looking forward
+    if (Math.abs(this.camera.carYawOffset || 0) < 0.55) {
+      const pitchShift = (this.camera.carPitch - 0.05) * 180;
+      const baseH = Math.min(H - 55, cy + 135 + pitchShift);
+      const topH = cy + 36 + pitchShift;
+      ctx.strokeStyle = car.braking ? 'rgba(248, 113, 113, 0.34)' : 'rgba(52, 211, 153, 0.26)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([7, 6]);
+      ctx.beginPath();
+      ctx.moveTo(cx - 125, baseH); ctx.lineTo(cx - 38, topH);
+      ctx.moveTo(cx + 125, baseH); ctx.lineTo(cx + 38, topH);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Top Center V2X Connected-Vehicle Driver Telemetry Bar
+    const driveMode = car.braking
+      ? '🛑 BRAKING'
+      : (car.autoMove && params.trafficEnabled ? 'AUTO-TRAFFIC' : 'MANUAL DRIVE');
+    const rfSummary = rxRes
+      ? `${rxRes.totalDbm.toFixed(0)} dBm  •  SNR ${rxRes.snrDb.toFixed(1)} dB  •  ${rxRes.rateMbps.toFixed(1)} Mbps (${rxRes.status})`
+      : 'LINK SCANNING';
+    const topText = `🚗 ${car.label.toUpperCase()} DRIVER POV  |  ${spdKmh.toFixed(0)} km/h (${spdMs.toFixed(1)} m/s)  |  HDG ${String(hdgDeg).padStart(3, '0')}°  |  ${driveMode}  |  ${rfSummary}`;
+
+    ctx.font = '700 10.5px "SF Mono", Menlo, monospace';
+    const tw = Math.min(W - 32, ctx.measureText(topText).width + 22);
+    ctx.fillStyle = 'rgba(7, 11, 20, 0.84)';
+    ctx.strokeStyle = car.braking ? 'rgba(248, 113, 113, 0.72)' : 'rgba(52, 211, 153, 0.60)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(cx - tw * 0.5, 52, tw, 22, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#ecfdf5';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(topText, cx, 63.5, tw - 12);
 
     ctx.restore();
   }

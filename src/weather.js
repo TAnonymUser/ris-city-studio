@@ -171,12 +171,117 @@ export function computeUavPointingLossDb(uav, nx, freqGhz) {
   return Math.min(13.0, 26.0 * tilt * tilt * beamSensitivity);
 }
 
+export const UAV_COLLISION_RADIUS = 1.75; // meters (quadcopter rotor-tip radius)
+export const UAV_HALF_HEIGHT = 0.85;      // meters (belly RIS panel to top rotors)
+
+/**
+ * Check if a UAV centered at (x, y, z) collides with any 3D building or 3D tree.
+ * Returns { hit: true, kind: 'building'|'tree', label, topZ } or null if clear.
+ */
+export function checkUavCollision(x, y, z, world) {
+  if (!world) return null;
+
+  // 1. Buildings: [b.x .. b.x+b.w] x [b.y .. b.y+b.h] x [0 .. b.height]
+  const buildings = world.buildings || [];
+  for (let i = 0; i < buildings.length; i++) {
+    const b = buildings[i];
+    const bh = b.height || 20;
+    if (z - UAV_HALF_HEIGHT < bh) {
+      if (
+        x >= b.x - UAV_COLLISION_RADIUS &&
+        x <= b.x + b.w + UAV_COLLISION_RADIUS &&
+        y >= b.y - UAV_COLLISION_RADIUS &&
+        y <= b.y + b.h + UAV_COLLISION_RADIUS
+      ) {
+        return {
+          hit: true,
+          kind: 'building',
+          label: b.label || 'Building',
+          topZ: bh + UAV_HALF_HEIGHT + 0.05,
+          cx: Math.max(b.x, Math.min(b.x + b.w, x)),
+          cy: Math.max(b.y, Math.min(b.y + b.h, y))
+        };
+      }
+    }
+  }
+
+  // 2. Trees: trunk + foliage canopy [0 .. tr.height]
+  const trees = world.trees || [];
+  for (let i = 0; i < trees.length; i++) {
+    const tr = trees[i];
+    const th = tr.height || 8;
+    if (z - UAV_HALF_HEIGHT < th) {
+      const rTree = (z + UAV_HALF_HEIGHT < th * 0.34)
+        ? 0.55 + UAV_COLLISION_RADIUS
+        : (tr.radius || 2.4) * 0.88 + UAV_COLLISION_RADIUS * 0.72;
+      if (Math.hypot(x - tr.x, y - tr.y) <= rTree) {
+        return {
+          hit: true,
+          kind: 'tree',
+          label: 'Tree',
+          topZ: th + UAV_HALF_HEIGHT + 0.05,
+          cx: tr.x,
+          cy: tr.y
+        };
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Sweep segment (x0,y0,z0) -> (x1,y1,z1) and return last collision-free point + hit info if blocked.
+ */
+export function sweepUavMove(x0, y0, z0, x1, y1, z1, world) {
+  const endHit = checkUavCollision(x1, y1, z1, world);
+  if (!endHit) {
+    // Also check midpoint to prevent high-speed corner tunneling
+    const midHit = checkUavCollision(0.5 * (x0 + x1), 0.5 * (y0 + y1), 0.5 * (z0 + z1), world);
+    if (!midHit) return { x: x1, y: y1, z: z1, hit: null };
+  }
+
+  // If start was clear, binary search for exact contact surface
+  if (!checkUavCollision(x0, y0, z0, world)) {
+    let lo = 0.0;
+    let hi = 1.0;
+    let lastHit = endHit;
+    for (let iter = 0; iter < 10; iter++) {
+      const mid = 0.5 * (lo + hi);
+      const mx = x0 + (x1 - x0) * mid;
+      const my = y0 + (y1 - y0) * mid;
+      const mz = z0 + (z1 - z0) * mid;
+      const h = checkUavCollision(mx, my, mz, world);
+      if (h) {
+        hi = mid;
+        lastHit = h;
+      } else {
+        lo = mid;
+      }
+    }
+    const safeT = Math.max(0, lo - 0.025);
+    return {
+      x: x0 + (x1 - x0) * safeT,
+      y: y0 + (y1 - y0) * safeT,
+      z: z0 + (z1 - z0) * safeT,
+      hit: lastHit || { hit: true, kind: 'building', label: 'Obstacle', topZ: z0 }
+    };
+  }
+
+  // Start was already overlapping (e.g. user planted tree on drone): allow only if end is clear
+  if (!endHit) {
+    return { x: x1, y: y1, z: z1, hit: null };
+  }
+  return { x: x0, y: y0, z: z0, hit: endHit };
+}
+
 /**
  * Step realistic 3D aerodynamic quadcopter physics for a single UAV:
  * - Wind drift & turbulent gusts
  * - Onboard PID stabilizer fighting wind (causes realistic pitch/roll tilt into wind + hover offset)
  * - Rain/snow aerodynamic drag slowing max cruise speed
  * - Vertical altitude bobbing in turbulence
+ * - Hard 3D obstacle collision: hitting any building or tree brings the UAV to a complete halt!
  */
 export function stepUavAerodynamics(uav, dt, world, params, weather, manualCmd) {
   if (uav.vx == null) {
@@ -191,23 +296,68 @@ export function stepUavAerodynamics(uav, dt, world, params, weather, manualCmd) 
     uav._altSliderDirty = false;
   }
 
+  const hasManualInput = Boolean(manualCmd && (manualCmd.fx !== 0 || manualCmd.fy !== 0 || manualCmd.dz !== 0));
+
+  // If halted against a building or tree, hold completely stationary until steered away into clear air!
+  if (uav.halted) {
+    uav.vx = 0; uav.vy = 0; uav.vz = 0;
+    uav.pitch *= 0.8; uav.roll *= 0.8;
+    uav.tiltRad = Math.hypot(uav.pitch, uav.roll);
+
+    if (!hasManualInput) {
+      return false;
+    }
+
+    // Test if the manual command moves away from the obstacle into clear airspace
+    const probeDist = 0.45;
+    const testX = Math.max(4, Math.min(WORLD_W - 4, uav.x + manualCmd.fx * probeDist));
+    const testY = Math.max(4, Math.min(WORLD_H - 4, uav.y + manualCmd.fy * probeDist));
+    const testZ = Math.max(2, Math.min(48, uav.z + manualCmd.dz * probeDist));
+    if (checkUavCollision(testX, testY, testZ, world)) {
+      // Still pushing into the obstacle -> stay completely halted!
+      return false;
+    }
+    // Path is clear -> release halt and give crisp initial escape velocity away from obstacle!
+    uav.halted = false;
+    uav.haltedObstacle = null;
+    uav._justChangedHalt = true;
+    if (manualCmd.fx === 0 && manualCmd.fy === 0 && uav.haltNormal) {
+      const nx = Math.max(4, Math.min(WORLD_W - 4, uav.x + uav.haltNormal.x * 0.45));
+      const ny = Math.max(4, Math.min(WORLD_H - 4, uav.y + uav.haltNormal.y * 0.45));
+      if (!checkUavCollision(nx, ny, testZ, world)) {
+        uav.x = nx;
+        uav.y = ny;
+        uav.orbitCenter = { x: nx, y: ny };
+      }
+    }
+    uav.vx = manualCmd.fx * 4.2;
+    uav.vy = manualCmd.fy * 4.2;
+    uav.vz = manualCmd.dz * 5.0;
+  }
+
   const wind = getLocalWind3D(uav.x, uav.y, uav.z, params.animTime, weather);
   const precipDrag = 1.0 + (weather.precip || 0) * (weather.type === 'snow' ? 0.45 : 0.28);
 
   // Desired target point based on flight mode or manual input
   let axCmd = 0, ayCmd = 0, azCmd = 0;
 
-  if (manualCmd && (manualCmd.fx !== 0 || manualCmd.fy !== 0 || manualCmd.dz !== 0)) {
+  if (hasManualInput) {
     const maxManualSpd = 15.5 / precipDrag;
-    const desVx = manualCmd.fx * maxManualSpd;
-    const desVy = manualCmd.fy * maxManualSpd;
-    axCmd = (desVx - uav.vx) * 4.2;
-    ayCmd = (desVy - uav.vy) * 4.2;
-    uav.targetZ = Math.max(10, Math.min(46, uav.targetZ + manualCmd.dz * 12.5 * dt));
-    uav.orbitCenter = { x: uav.x, y: uav.y };
-    if (Math.hypot(manualCmd.fx, manualCmd.fy) > 0.05) {
+    if (manualCmd.fx === 0 && manualCmd.fy === 0) {
+      // Pure vertical climb/descent (Q/E): hold XY position firmly against wind!
+      const holdX = uav.orbitCenter ? uav.orbitCenter.x : uav.x;
+      const holdY = uav.orbitCenter ? uav.orbitCenter.y : uav.y;
+      axCmd = (holdX - uav.x) * 6.5 - uav.vx * 5.0;
+      ayCmd = (holdY - uav.y) * 6.5 - uav.vy * 5.0;
+    } else {
+      const desVx = manualCmd.fx * maxManualSpd;
+      const desVy = manualCmd.fy * maxManualSpd;
+      axCmd = (desVx - uav.vx) * 4.2;
+      ayCmd = (desVy - uav.vy) * 4.2;
+      uav.orbitCenter = { x: uav.x, y: uav.y };
       uav.heading = Math.atan2(manualCmd.fy, manualCmd.fx);
     }
+    uav.targetZ = Math.max(2, Math.min(46, uav.targetZ + manualCmd.dz * 12.5 * dt));
   } else if (params.trafficEnabled) {
     let goalX = uav.orbitCenter ? uav.orbitCenter.x : uav.x;
     let goalY = uav.orbitCenter ? uav.orbitCenter.y : uav.y;
@@ -222,14 +372,10 @@ export function stepUavAerodynamics(uav, dt, world, params, weather, manualCmd) 
     } else if (uav.flightMode === 'follow' && world.receivers[0]) {
       goalX = world.receivers[0].x;
       goalY = world.receivers[0].y;
-    } else if (uav.flightMode === 'manual') {
-      // Hold current spot with damped brake
-      goalX = uav.x;
-      goalY = uav.y;
     }
 
     // PD position controller (finite stiffness -> strong wind genuinely pushes UAV downwind!)
-    const kp = uav.flightMode === 'manual' ? 0.0 : 2.1;
+    const kp = 2.1;
     const kd = 2.4;
     axCmd = (goalX - uav.x) * kp - uav.vx * kd;
     ayCmd = (goalY - uav.y) * kp - uav.vy * kd;
@@ -272,9 +418,39 @@ export function stepUavAerodynamics(uav, dt, world, params, weather, manualCmd) 
     uav.vy = (uav.vy / hSpd) * maxSpd;
   }
 
-  uav.x = Math.max(4, Math.min(WORLD_W - 4, uav.x + uav.vx * dt));
-  uav.y = Math.max(4, Math.min(WORLD_H - 4, uav.y + uav.vy * dt));
-  uav.z = Math.max(8, Math.min(48, uav.z + uav.vz * dt));
+  const nextX = Math.max(4, Math.min(WORLD_W - 4, uav.x + uav.vx * dt));
+  const nextY = Math.max(4, Math.min(WORLD_H - 4, uav.y + uav.vy * dt));
+  const nextZ = Math.max(2, Math.min(48, uav.z + uav.vz * dt));
+
+  // Hard 3D Building & Tree Collision Check: stop immediately on impact!
+  const swept = sweepUavMove(uav.x, uav.y, uav.z, nextX, nextY, nextZ, world);
+  uav.x = swept.x;
+  uav.y = swept.y;
+  uav.z = swept.z;
+
+  if (swept.hit) {
+    uav.vx = 0;
+    uav.vy = 0;
+    uav.vz = 0;
+    uav.pitch = 0;
+    uav.roll = 0;
+    uav.tiltRad = 0;
+    uav.targetZ = uav.z;
+    uav.orbitCenter = { x: uav.x, y: uav.y };
+    if (swept.hit.cx != null && swept.hit.cy != null) {
+      const dnx = uav.x - swept.hit.cx;
+      const dny = uav.y - swept.hit.cy;
+      const dnl = Math.hypot(dnx, dny) || 1;
+      uav.haltNormal = { x: dnx / dnl, y: dny / dnl };
+    }
+    if (uav.flightMode === 'orbit' || uav.flightMode === 'follow') {
+      uav.flightMode = 'hover';
+    }
+    uav.halted = true;
+    uav.haltedObstacle = swept.hit.label;
+    uav._justChangedHalt = true;
+    return true;
+  }
 
   // Realistic quadcopter attitude (pitch & roll tilt into thrust/wind + gust vibration!)
   const gustVibX = Math.sin(params.animTime * 9.5 + uav.x * 0.3) * weather.windSpeed * 0.008;

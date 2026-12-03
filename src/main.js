@@ -31,6 +31,8 @@ import {
   WEATHER_PRESETS,
   createWeatherState,
   applyWeatherPreset,
+  checkUavCollision,
+  sweepUavMove,
   stepUavAerodynamics,
   WeatherParticles
 } from './weather.js';
@@ -180,6 +182,27 @@ function pointHitsBuilding(x, y, pad = 1.2) {
   return false;
 }
 
+function pointHitsGroundObstacle(x, y, pad = 1.0) {
+  if (pointHitsBuilding(x, y, pad)) return true;
+  for (const tr of world.trees) {
+    if (Math.hypot(x - tr.x, y - tr.y) <= 0.85 + pad) return true;
+  }
+  return false;
+}
+
+function syncUavHaltBox(uav) {
+  if (!uav || uiState.selectedId !== uav.id) return;
+  const box = document.getElementById('inspHaltBox');
+  const txt = document.getElementById('inspHaltText');
+  if (!box || !txt) return;
+  if (uav.halted) {
+    box.style.display = 'flex';
+    txt.textContent = `🛑 Halted: Hit ${uav.haltedObstacle || 'Obstacle'}`;
+  } else {
+    box.style.display = 'none';
+  }
+}
+
 function updateCountsUI() {
   cntTx.textContent = world.transmitters.length;
   cntRis.textContent = world.rises.length;
@@ -212,7 +235,11 @@ function updateHintAndBanner() {
   } else if (uiState.toolMode === 'setWaypoint') {
     interactionHint.textContent = 'Click any street, park, or location to send the selected entity there';
   } else if (uiState.viewMode === '3d') {
-    interactionHint.textContent = 'Orbit: Left-drag • Pan: Shift/Right-drag • Drag nodes in 3D • WASD/Arrows to move selected';
+    if (renderer3D.camera.mode === 'drone_pov' || renderer3D.camera.mode === 'car_pov') {
+      interactionHint.textContent = 'Drag to look around • Scroll to zoom lens • WASD / Arrows to pilot or drive • Click Hero/Street to exit POV';
+    } else {
+      interactionHint.textContent = 'Orbit: Left-drag • Pan: Shift/Right-drag • Drag nodes in 3D • WASD/Arrows to move selected';
+    }
   } else {
     interactionHint.textContent = 'Drag any node or building • Drag RIS knob to rotate • Right-click building to delete';
   }
@@ -224,11 +251,17 @@ function updateHintAndBanner() {
   }
   controlBanner.style.display = 'block';
   if (sel.kind === 'rx') {
-    const icon = sel.rxType === 'car' ? '🚗' : '🚶';
-    const verb = sel.rxType === 'car' ? 'drive' : 'walk';
-    controlBanner.innerHTML = `${icon} <strong>${sel.label}</strong> • <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / Arrows to ${verb} • <kbd>Alt</kbd>+Click map for destination`;
+    if (sel.rxType === 'car' && uiState.viewMode === '3d' && renderer3D.camera.mode === 'car_pov') {
+      controlBanner.innerHTML = `🚗 <strong>${sel.label} Driver POV</strong> • Drag to look around • <kbd>W</kbd>/<kbd>S</kbd> drive/reverse • <kbd>A</kbd>/<kbd>D</kbd> steer • Scroll to zoom`;
+    } else {
+      const icon = sel.rxType === 'car' ? '🚗' : '🚶';
+      const verb = sel.rxType === 'car' ? 'drive' : 'walk';
+      controlBanner.innerHTML = `${icon} <strong>${sel.label}</strong> • <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / Arrows to ${verb} • <kbd>Alt</kbd>+Click map for destination`;
+    }
   } else if (sel.kind === 'uav') {
-    if (renderer3D.camera.mode === 'drone_pov') {
+    if (sel.halted) {
+      controlBanner.innerHTML = `🛑 <strong>${sel.label} HALTED</strong> (Hit ${sel.haltedObstacle || 'Obstacle'}) • Steer away with <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or press <kbd>E</kbd> to climb clear`;
+    } else if (renderer3D.camera.mode === 'drone_pov') {
       controlBanner.innerHTML = `✈ <strong>${sel.label} FPV</strong> • Drag to look around • <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> fly • <kbd>Q</kbd>/<kbd>E</kbd> altitude • Scroll to zoom lens`;
     } else {
       controlBanner.innerHTML = `✈ <strong>${sel.label}</strong> (${sel.role === 'bs' ? 'Aerial BS' : 'Aerial RIS'}) • <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> to fly • <kbd>Q</kbd>/<kbd>E</kbd> altitude`;
@@ -260,6 +293,11 @@ function rebuildEntityChipsAndInspector() {
     btn.innerHTML = `<span style="color:${it.col}">${it.icon}</span> ${it.e.label}`;
     btn.addEventListener('click', () => {
       uiState.selectedId = it.e.id;
+      if (renderer3D.camera.mode === 'car_pov' && it.e.kind === 'rx' && it.e.rxType === 'car') {
+        renderer3D.setCameraPreset('car', world, it.e.id);
+      } else if (renderer3D.camera.mode === 'drone_pov' && it.e.kind === 'uav') {
+        renderer3D.setCameraPreset('drone', world, it.e.id);
+      }
       rebuildEntityChipsAndInspector();
       rebuildRxCards();
       heatmapDirty = true;
@@ -299,6 +337,11 @@ function rebuildEntityChipsAndInspector() {
         </div>
         <input type="range" id="inspSpeed" min="0" max="${sel.rxType === 'car' ? 22 : 6}" step="0.5" value="${sel.speed}" />
       </div>
+      ${sel.rxType === 'car' ? `
+        <button class="btn btn-accent" id="inspCarPov" style="justify-content:center;">
+          🚗 View from ${sel.label} POV (Driver Cam)
+        </button>
+      ` : ''}
     `;
 
     // Wire D-pad hold buttons
@@ -325,6 +368,10 @@ function rebuildEntityChipsAndInspector() {
       sel.speed = Number(e.target.value);
       document.getElementById('inspSpeedVal').textContent = `${sel.speed.toFixed(1)} m/s`;
     });
+    const carPovBtn = document.getElementById('inspCarPov');
+    if (carPovBtn) {
+      carPovBtn.addEventListener('click', () => enterCarPov(sel.id));
+    }
     const delBtn = document.getElementById('inspDelete');
     if (delBtn) {
       delBtn.addEventListener('click', () => deleteEntity(sel));
@@ -339,12 +386,16 @@ function rebuildEntityChipsAndInspector() {
         </select>
         <button class="btn-danger-sm" id="inspDelete">Delete</button>
       </div>
+      <div class="halt-alert-row" id="inspHaltBox" style="display:${sel.halted ? 'flex' : 'none'};">
+        <span id="inspHaltText">🛑 Halted: Hit ${sel.haltedObstacle || 'Obstacle'}</span>
+        <button class="btn" id="inspClearHalt" style="padding:2px 7px;font-size:10px;">▲ Climb Clear</button>
+      </div>
       <div class="slider-group">
         <div class="slider-label">
           <span>Flight Altitude (Z)</span>
           <span class="mono" id="inspAltVal">${sel.z.toFixed(0)} m</span>
         </div>
-        <input type="range" id="inspAlt" min="10" max="46" step="1" value="${sel.z}" />
+        <input type="range" id="inspAlt" min="2" max="46" step="1" value="${sel.z}" />
       </div>
       <div class="slider-group">
         <div class="slider-label">
@@ -367,16 +418,56 @@ function rebuildEntityChipsAndInspector() {
       rebuildEntityChipsAndInspector();
       heatmapDirty = true;
     });
+    document.getElementById('inspClearHalt').addEventListener('click', () => {
+      // Lift UAV safely above blocking tree canopy or building roof
+      let safeZ = Math.min(46, Math.max(sel.z + 4, 14));
+      while (safeZ < 46 && checkUavCollision(sel.x, sel.y, safeZ, world)) {
+        safeZ = Math.min(46, safeZ + 2);
+      }
+      sel.z = safeZ;
+      sel.targetZ = safeZ;
+      sel.vx = 0; sel.vy = 0; sel.vz = 0;
+      if (!checkUavCollision(sel.x, sel.y, sel.z, world)) {
+        sel.halted = false;
+        sel.haltedObstacle = null;
+      }
+      const altSl = document.getElementById('inspAlt');
+      const altLb = document.getElementById('inspAltVal');
+      if (altSl) altSl.value = Math.round(sel.z);
+      if (altLb) altLb.textContent = `${sel.z.toFixed(0)} m`;
+      syncUavHaltBox(sel);
+      updateHintAndBanner();
+      heatmapDirty = true;
+    });
     document.getElementById('inspAlt').addEventListener('input', (e) => {
-      sel.z = Number(e.target.value);
+      const prevZ = sel.z;
+      const desiredZ = Number(e.target.value);
+      const swept = sweepUavMove(sel.x, sel.y, prevZ, sel.x, sel.y, desiredZ, world);
+      sel.z = swept.z;
       sel.targetZ = sel.z;
       sel._altSliderDirty = true;
+      if (swept.hit) {
+        sel.vx = 0; sel.vy = 0; sel.vz = 0;
+        sel.halted = true;
+        sel.haltedObstacle = swept.hit.label;
+        if (sel.flightMode === 'orbit' || sel.flightMode === 'follow') sel.flightMode = 'hover';
+        e.target.value = Math.round(sel.z);
+      } else if (sel.halted && !checkUavCollision(sel.x, sel.y, sel.z, world)) {
+        sel.halted = false;
+        sel.haltedObstacle = null;
+      }
       document.getElementById('inspAltVal').textContent = `${sel.z.toFixed(0)} m`;
+      syncUavHaltBox(sel);
+      updateHintAndBanner();
       heatmapDirty = true;
     });
     document.getElementById('inspFlightMode').addEventListener('change', (e) => {
       sel.flightMode = e.target.value;
       if (sel.flightMode === 'orbit') sel.orbitCenter = { x: sel.x, y: sel.y };
+      if (sel.halted && !checkUavCollision(sel.x, sel.y, sel.z, world)) {
+        sel.halted = false;
+        sel.haltedObstacle = null;
+      }
       rebuildEntityChipsAndInspector();
     });
     document.getElementById('inspDronePov').addEventListener('click', () => {
@@ -520,6 +611,9 @@ function rebuildRxCards() {
     `;
     card.addEventListener('click', () => {
       uiState.selectedId = rx.id;
+      if (renderer3D.camera.mode === 'car_pov' && rx.rxType === 'car') {
+        renderer3D.setCameraPreset('car', world, rx.id);
+      }
       rebuildEntityChipsAndInspector();
       rebuildRxCards();
       heatmapDirty = true;
@@ -559,6 +653,11 @@ function deployNewEntity(type) {
   } else if (type === 'uav') {
     const idx = world.uavs.length + 1;
     newEnt = makeUav(Math.max(15, Math.min(WORLD_W - 15, 72 + jitter())), Math.max(15, Math.min(WORLD_H - 15, 48 + jitter())), 31, 'ris', `UAV ${idx}`, 'orbit');
+    const hit = checkUavCollision(newEnt.x, newEnt.y, newEnt.z, world);
+    if (hit) {
+      newEnt.z = Math.min(46, Math.ceil(hit.topZ + 3));
+      newEnt.targetZ = newEnt.z;
+    }
     world.uavs.push(newEnt);
   } else if (type === 'car') {
     const count = world.receivers.filter((r) => r.rxType === 'car').length + 1;
@@ -676,6 +775,29 @@ function enterDronePov(uavId = null) {
   updateHintAndBanner();
 }
 
+function enterCarPov(carId = null) {
+  if (uiState.viewMode !== '3d') setViewMode('3d');
+  let cars = world.receivers.filter((r) => r.rxType === 'car');
+  if (cars.length === 0) {
+    deployNewEntity('car');
+    cars = world.receivers.filter((r) => r.rxType === 'car');
+  }
+  const sel = getSelectedEntity();
+  const targetId = carId || (sel && sel.kind === 'rx' && sel.rxType === 'car' ? sel.id : cars[0].id);
+  renderer3D.camera.carId = targetId;
+  const car = renderer3D.setCameraPreset('car', world, targetId);
+  if (car) {
+    uiState.selectedId = car.id;
+    rebuildEntityChipsAndInspector();
+    rebuildRxCards();
+  }
+  btnAutoOrbit.classList.remove('active');
+  camToolbar3D.querySelectorAll('[data-preset]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.preset === 'car');
+  });
+  updateHintAndBanner();
+}
+
 function compassLabel(deg) {
   const dirs = ['E', 'SE', 'S', 'SW', 'W', 'NW', 'N', 'NE'];
   return dirs[Math.round((((deg % 360) + 360) % 360) / 45) % 8];
@@ -741,6 +863,10 @@ camToolbar3D.addEventListener('click', (e) => {
   const preset = btn.dataset.preset;
   if (preset === 'drone') {
     enterDronePov();
+    return;
+  }
+  if (preset === 'car') {
+    enterCarPov();
     return;
   }
   if (preset) {
@@ -887,9 +1013,21 @@ function handleMapClickPlacement(wx, wy) {
       const chk = document.getElementById('inspAutoMove');
       if (chk) chk.checked = false;
     } else if (sel && sel.kind === 'uav') {
-      sel.orbitCenter = { x: cx, y: cy };
-      sel.x = cx;
-      sel.y = cy;
+      const swept = sweepUavMove(sel.x, sel.y, sel.z, cx, cy, sel.z, world);
+      sel.x = swept.x;
+      sel.y = swept.y;
+      sel.orbitCenter = { x: sel.x, y: sel.y };
+      if (swept.hit) {
+        sel.vx = 0; sel.vy = 0; sel.vz = 0;
+        sel.halted = true;
+        sel.haltedObstacle = swept.hit.label;
+        sel.flightMode = 'hover';
+      } else if (sel.halted && !checkUavCollision(sel.x, sel.y, sel.z, world)) {
+        sel.halted = false;
+        sel.haltedObstacle = null;
+      }
+      syncUavHaltBox(sel);
+      updateHintAndBanner();
       heatmapDirty = true;
     }
     setToolMode(null);
@@ -945,9 +1083,26 @@ simCanvas.addEventListener('pointermove', (e) => {
     const t = uiState.dragTarget;
 
     if (t.type === 'entity') {
-      t.entity.x = cx;
-      t.entity.y = cy;
-      if (t.entity.kind === 'uav') t.entity.orbitCenter = { x: cx, y: cy };
+      if (t.entity.kind === 'uav') {
+        const swept = sweepUavMove(t.entity.x, t.entity.y, t.entity.z, cx, cy, t.entity.z, world);
+        t.entity.x = swept.x;
+        t.entity.y = swept.y;
+        t.entity.orbitCenter = { x: swept.x, y: swept.y };
+        if (swept.hit) {
+          t.entity.vx = 0; t.entity.vy = 0; t.entity.vz = 0;
+          t.entity.halted = true;
+          t.entity.haltedObstacle = swept.hit.label;
+          if (t.entity.flightMode === 'orbit' || t.entity.flightMode === 'follow') t.entity.flightMode = 'hover';
+        } else if (t.entity.halted && !checkUavCollision(t.entity.x, t.entity.y, t.entity.z, world)) {
+          t.entity.halted = false;
+          t.entity.haltedObstacle = null;
+        }
+        syncUavHaltBox(t.entity);
+        updateHintAndBanner();
+      } else {
+        t.entity.x = cx;
+        t.entity.y = cy;
+      }
     } else if (t.type === 'risRotate') {
       t.entity.angle = Math.atan2(pt.y - t.entity.y, pt.x - t.entity.x);
       let deg = Math.round(((t.entity.angle * 180) / Math.PI) % 360);
@@ -1044,7 +1199,8 @@ simCanvas3D.addEventListener('pointerdown', (e) => {
     }
   }
 
-  if (e.button === 0 && !e.shiftKey && renderer3D.camera.mode !== 'drone_pov') {
+  const isPovMode = renderer3D.camera.mode === 'drone_pov' || renderer3D.camera.mode === 'car_pov';
+  if (e.button === 0 && !e.shiftKey && !isPovMode) {
     const hit = renderer3D.hitTestEntity3D(sx, sy, world);
     if (hit) {
       uiState.selectedId = hit.entity.id;
@@ -1060,7 +1216,7 @@ simCanvas3D.addEventListener('pointerdown', (e) => {
   const isPan = e.button === 2 || e.button === 1 || e.shiftKey;
   uiState.drag3D = { mode: isPan ? 'pan' : 'orbit', lastX: e.clientX, lastY: e.clientY };
   btnAutoOrbit.classList.remove('active');
-  if (renderer3D.camera.mode !== 'drone_pov') {
+  if (!isPovMode) {
     camToolbar3D.querySelectorAll('[data-preset]').forEach((b) => b.classList.remove('active'));
   }
   simCanvas3D.classList.add('dragging');
@@ -1083,9 +1239,28 @@ simCanvas3D.addEventListener('pointermove', (e) => {
     } else if (d.mode === 'entity') {
       const wp = renderer3D.screenToPlaneWorld(sx, sy, d.planeY);
       if (wp) {
-        d.entity.x = Math.max(2, Math.min(WORLD_W - 2, wp.x));
-        d.entity.y = Math.max(2, Math.min(WORLD_H - 2, wp.y));
-        if (d.entity.kind === 'uav') d.entity.orbitCenter = { x: d.entity.x, y: d.entity.y };
+        const cx = Math.max(2, Math.min(WORLD_W - 2, wp.x));
+        const cy = Math.max(2, Math.min(WORLD_H - 2, wp.y));
+        if (d.entity.kind === 'uav') {
+          const swept = sweepUavMove(d.entity.x, d.entity.y, d.entity.z, cx, cy, d.entity.z, world);
+          d.entity.x = swept.x;
+          d.entity.y = swept.y;
+          d.entity.orbitCenter = { x: swept.x, y: swept.y };
+          if (swept.hit) {
+            d.entity.vx = 0; d.entity.vy = 0; d.entity.vz = 0;
+            d.entity.halted = true;
+            d.entity.haltedObstacle = swept.hit.label;
+            if (d.entity.flightMode === 'orbit' || d.entity.flightMode === 'follow') d.entity.flightMode = 'hover';
+          } else if (d.entity.halted && !checkUavCollision(d.entity.x, d.entity.y, d.entity.z, world)) {
+            d.entity.halted = false;
+            d.entity.haltedObstacle = null;
+          }
+          syncUavHaltBox(d.entity);
+          updateHintAndBanner();
+        } else {
+          d.entity.x = cx;
+          d.entity.y = cy;
+        }
         heatmapDirty = true;
       }
     }
@@ -1093,7 +1268,8 @@ simCanvas3D.addEventListener('pointermove', (e) => {
   }
 
   if (!uiState.toolMode) {
-    const hit = renderer3D.hitTestEntity3D(sx, sy, world);
+    const isPov = renderer3D.camera.mode === 'drone_pov' || renderer3D.camera.mode === 'car_pov';
+    const hit = isPov ? null : renderer3D.hitTestEntity3D(sx, sy, world);
     simCanvas3D.style.cursor = hit ? 'pointer' : 'grab';
   }
   const gp = renderer3D.screenToPlaneWorld(sx, sy, 0);
@@ -1166,16 +1342,39 @@ function stepMovement(dt) {
     if (sel.kind === 'rx') {
       if (fwd !== 0 || right !== 0) {
         const spd = Math.max(4.5, sel.speed || 8);
-        const nx = Math.max(2, Math.min(WORLD_W - 2, sel.x + wxDir * spd * dt));
-        const ny = Math.max(2, Math.min(WORLD_H - 2, sel.y + wyDir * spd * dt));
-        if (!pointHitsBuilding(nx, ny, 1.0)) {
-          sel.x = nx;
-          sel.y = ny;
-          sel.heading = Math.atan2(wyDir, wxDir);
-          sel.currentSpeed = spd;
-          sel.braking = false;
-          if (sel.rxType === 'car') sel.traffic = null;
-          movedAny = true;
+        if (sel.rxType === 'car' && uiState.viewMode === '3d' && renderer3D.camera.mode === 'car_pov') {
+          // First-Person Driver Steering (W/S drive & reverse, A/D steer wheel left/right)
+          const reverseSign = fwd < 0 ? -1 : 1;
+          sel.heading = (sel.heading || 0) + right * reverseSign * 1.85 * dt;
+          const driveVel = fwd > 0 ? spd : fwd < 0 ? -spd * 0.65 : spd * 0.45;
+          const nx = Math.max(2, Math.min(WORLD_W - 2, sel.x + Math.cos(sel.heading) * driveVel * dt));
+          const ny = Math.max(2, Math.min(WORLD_H - 2, sel.y + Math.sin(sel.heading) * driveVel * dt));
+          if (!pointHitsGroundObstacle(nx, ny, 1.0)) {
+            sel.x = nx;
+            sel.y = ny;
+            sel.currentSpeed = Math.abs(driveVel);
+            sel.braking = false;
+            sel.traffic = null;
+            movedAny = true;
+          } else {
+            sel.currentSpeed = 0;
+            sel.braking = true;
+          }
+        } else {
+          const nx = Math.max(2, Math.min(WORLD_W - 2, sel.x + wxDir * spd * dt));
+          const ny = Math.max(2, Math.min(WORLD_H - 2, sel.y + wyDir * spd * dt));
+          if (!pointHitsGroundObstacle(nx, ny, 1.0)) {
+            sel.x = nx;
+            sel.y = ny;
+            sel.heading = Math.atan2(wyDir, wxDir);
+            sel.currentSpeed = spd;
+            sel.braking = false;
+            if (sel.rxType === 'car') sel.traffic = null;
+            movedAny = true;
+          } else {
+            sel.currentSpeed = 0;
+            sel.braking = true;
+          }
         }
       } else if (!sel.autoMove && !sel.waypoint) {
         sel.currentSpeed = 0;
@@ -1206,7 +1405,7 @@ function stepMovement(dt) {
         const step = Math.min(dist, spd * dt);
         const nx = rx.x + (dx / dist) * step;
         const ny = rx.y + (dy / dist) * step;
-        if (!pointHitsBuilding(nx, ny, 0.9)) {
+        if (!pointHitsGroundObstacle(nx, ny, 0.9)) {
           rx.x = nx;
           rx.y = ny;
           rx.heading = Math.atan2(dy, dx);
@@ -1255,7 +1454,7 @@ function stepMovement(dt) {
     }
   }
 
-  // 3. Full 3D Aerodynamic UAV Flight Physics (Wind Gusts, Rain/Snow Drag, Turbulence & Attitude Tilt)
+  // 3. Full 3D Aerodynamic UAV Flight Physics (Wind Gusts, Rain/Snow Drag, Turbulence & Obstacle Collision Halt)
   for (const uav of world.uavs) {
     const isDragged =
       (uiState.dragTarget && uiState.dragTarget.entity === uav) ||
@@ -1269,6 +1468,15 @@ function stepMovement(dt) {
     const cmd = manualUavCmd && manualUavCmd.id === uav.id ? manualUavCmd : null;
     if (stepUavAerodynamics(uav, dt, world, params, params.weather, cmd)) {
       movedAny = true;
+    }
+    if (uav._justChangedHalt) {
+      uav._justChangedHalt = false;
+      if (uiState.selectedId === uav.id) {
+        syncUavHaltBox(uav);
+        const fm = document.getElementById('inspFlightMode');
+        if (fm) fm.value = uav.flightMode;
+      }
+      updateHintAndBanner();
     }
     if (cmd && cmd.dz !== 0) {
       const altSl = document.getElementById('inspAlt');

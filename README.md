@@ -41,10 +41,12 @@ It models multi-transmitter, multi-RIS, and aerial drone (**UAV**) links serving
 - **Working 4-Way Traffic Lights**: Staggered Green → Yellow → All-Red → Red signals at every intersection with glowing brake lights on stopping cars and an interactive **Switch Lights** button.
 - **Interactive Receiver Control**: Select any **Car** or **Pedestrian** to drive/walk manually (`WASD` / Arrow Keys or D-Pad), set click-to-move destinations (`Alt + Click`), drag directly in 3D/2D, or adjust speed.
 
-### 3. Multi-Node Deployment, Drones (UAVs) & First-Person Drone POV
+### 3. Multi-Node Deployment, Drones (UAVs), Car POV & Drone POV
 - Dynamically deploy additional **Base Stations (`+ Tx`)**, **RIS Panels (`+ RIS`)**, **Drones (`+ UAV`)**, **Cars (`+ 🚗`)**, **Pedestrians (`+ 🚶`)**, **Trees (`+ 🌳`)**, and **Buildings (`+ 🏢`)**.
-- Each **UAV** can operate as either an **Aerial RIS-UAV** (belly-mounted downward-facing metasurface) or an **Aerial BS-UAV** (flying base station), with **Hover**, **Orbit Patrol**, **Auto-Follow Rx1**, and **Manual (`WASD` + `Q`/`E` altitude)** modes.
-- **First-Person Drone POV (`✈ Drone POV`)**: Mount the 3D camera directly on the drone's onboard gimbal with a live aerospace FPV HUD (tilting artificial horizon, compass heading, altitude, ground speed, wind speed, and turbulence/beam-jitter alerts).
+- Each **UAV** can operate as either an **Aerial RIS-UAV** (belly-mounted downward-facing metasurface) or an **Aerial BS-UAV** (flying base station), with **Hover**, **Orbit Patrol**, **Auto-Follow Rx1**, and **Manual (`WASD` + `Q`/`E` altitude `2–46m`)** modes.
+- **3D Obstacle Collision Halting**: Drones physically check 3D building volumes and 3D tree trunks/canopies—if a UAV hits any **building** or **tree**, it immediately **comes to a complete halt** with visual warning indicators until steered clear or climbed above the obstacle.
+- **First-Person Car POV (`🚗 Car POV`)**: Ride inside any car's driver seat with a clear windshield hood view, free-look head turning, manual steering (`W`/`S` drive/reverse, `A`/`D` steer) or autonomous right-hand traffic driving, and a live V2X Connected-Vehicle AR HUD (speed in km/h, heading, braking state, Rx power, SNR, and data rate).
+- **First-Person Drone POV (`✈ Drone POV`)**: Mount the 3D camera directly on the drone's onboard gimbal with a live aerospace FPV HUD (tilting artificial horizon, compass heading, altitude, ground speed, wind speed, collision halt banner, and turbulence/beam-jitter alerts).
 
 ### 4. Weather & Aerodynamics Physics
 - 5 weather presets (**Clear**, **Windy**, **Rain**, **Snow**, **Storm**) plus custom **Wind Speed (`0–22 m/s`)**, **Wind Direction (`0°–360°`)**, and **Precipitation Intensity (`0–100%`)** controls.
@@ -100,9 +102,9 @@ Then open **http://127.0.0.1:8000/** in Chrome, Safari, Firefox, or Edge.
 
 ## Controls Quick Reference
 
-| Action | 3D View | Drone POV (`✈ Drone POV`) | 2D Map |
-| :--- | :--- | :--- | :--- |
-| **Camera / Look** | Left-drag orbit • Shift/Right-drag pan • Scroll zoom | Drag to pan/tilt gimbal • Scroll to zoom lens | — |
-| **Move Selected Car / Person** | `W A S D` / Arrows • D-Pad • Drag • `Alt+Click` target | `W A S D` / Arrows (when selected) | `W A S D` / Arrows • Drag • `Alt+Click` target |
-| **Fly Selected UAV** | `W A S D` / Arrows • `Q`/`E` altitude • Drag | `W A S D` / Arrows (camera-aligned) • `Q`/`E` altitude | `W A S D` / Arrows • Drag |
-| **Edit City** | Click `+ 🌳` to plant trees | — | Drag buildings • `+ 🏢` draw • Right-click delete |
+| Action | 3D View | Car POV (`🚗 Car POV`) | Drone POV (`✈ Drone POV`) | 2D Map |
+| :--- | :--- | :--- | :--- | :--- |
+| **Camera / Look** | Left-drag orbit • Shift/Right-drag pan • Scroll zoom | Drag to look around cabin • Scroll to zoom | Drag to pan/tilt gimbal • Scroll to zoom lens | — |
+| **Move Selected Car / Person** | `W A S D` / Arrows • D-Pad • Drag • `Alt+Click` target | `W`/`S` drive/reverse • `A`/`D` steer (or Auto-Drive) | `W A S D` / Arrows (when selected) | `W A S D` / Arrows • Drag • `Alt+Click` target |
+| **Fly Selected UAV** | `W A S D` / Arrows • `Q`/`E` altitude • Drag | — | `W A S D` (camera-aligned) • `Q`/`E` altitude | `W A S D` / Arrows • Drag |
+| **Edit City** | Click `+ 🌳` to plant trees | — | — | Drag buildings • `+ 🏢` draw • Right-click delete |

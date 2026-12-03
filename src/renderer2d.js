@@ -643,20 +643,30 @@ export class SimRenderer2D {
     ctx.fill();
 
     if (selected) this._drawSelectionRing(ctx, p.x, p.y, 19, accent);
+    if (uav.halted) {
+      ctx.save();
+      ctx.strokeStyle = '#f87171';
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 15.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // Quadcopter X-frame arms & spinning rotors
     ctx.translate(p.x, p.y);
     const arm = 10;
-    ctx.strokeStyle = '#cbd5e1';
+    ctx.strokeStyle = uav.halted ? '#fca5a5' : '#cbd5e1';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(-arm, -arm); ctx.lineTo(arm, arm);
     ctx.moveTo(arm, -arm);  ctx.lineTo(-arm, arm);
     ctx.stroke();
 
-    const spin = params.animTime * 18;
+    const spin = uav.halted ? 0.6 : params.animTime * 18;
     for (const [rx, ry] of [[-arm, -arm], [arm, -arm], [arm, arm], [-arm, arm]]) {
-      ctx.strokeStyle = 'rgba(226, 232, 240, 0.55)';
+      ctx.strokeStyle = uav.halted ? 'rgba(248, 113, 113, 0.7)' : 'rgba(226, 232, 240, 0.55)';
       ctx.lineWidth = 1.2;
       ctx.beginPath();
       ctx.arc(rx, ry, 4.6, 0, Math.PI * 2);
@@ -670,14 +680,14 @@ export class SimRenderer2D {
 
     // Center payload body (RIS phase array or BS transmitter)
     ctx.fillStyle = '#0f172a';
-    ctx.strokeStyle = accent;
+    ctx.strokeStyle = uav.halted ? '#f87171' : accent;
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.roundRect(-6, -6, 12, 12, 3);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = accent;
+    ctx.fillStyle = uav.halted ? '#f87171' : accent;
     ctx.beginPath();
     ctx.arc(0, 0, 2.8, 0, Math.PI * 2);
     ctx.fill();
@@ -687,8 +697,10 @@ export class SimRenderer2D {
       ctx,
       p.x,
       p.y - 21,
-      `${uav.label} (${isBs ? 'BS' : 'RIS'} • ${uav.z.toFixed(0)}m)`,
-      accent
+      uav.halted
+        ? `🛑 ${uav.label} • HALTED (${uav.haltedObstacle || 'OBSTACLE'})`
+        : `${uav.label} (${isBs ? 'BS' : 'RIS'} • ${uav.z.toFixed(0)}m)`,
+      uav.halted ? '#f87171' : accent
     );
   }
 
