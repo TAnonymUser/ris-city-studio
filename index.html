@@ -199,6 +199,49 @@
           </div>
         </section>
 
+        <!-- TX Operating Mode -->
+        <section class="card tx-mode-card">
+          <div class="card-header">
+            <h2>TX Operating Mode</h2>
+            <span class="badge badge-tx" id="txStatusBadge">OMNI 360°</span>
+          </div>
+
+          <div class="mode-grid" id="txModeGrid">
+            <button class="mode-btn tx-mode-btn active" data-txmode="omni">
+              <span class="mode-title">Omnidirectional</span>
+              <span class="mode-desc">360° uniform cell</span>
+            </button>
+            <button class="mode-btn tx-mode-btn" data-txmode="sector">
+              <span class="mode-title">Sector 120°</span>
+              <span class="mode-desc">3GPP directional</span>
+            </button>
+            <button class="mode-btn tx-mode-btn" data-txmode="beam_ris">
+              <span class="mode-title">Beam → RIS</span>
+              <span class="mode-desc">Focus gNB on RIS</span>
+            </button>
+            <button class="mode-btn tx-mode-btn" data-txmode="beam_rx">
+              <span class="mode-title">Track Selected Rx</span>
+              <span class="mode-desc">Active MRT beam</span>
+            </button>
+            <button class="mode-btn tx-mode-btn" data-txmode="dual_beam">
+              <span class="mode-title">Joint RIS + Rx</span>
+              <span class="mode-desc">Multi-lobe precoding</span>
+            </button>
+            <button class="mode-btn tx-mode-btn" data-txmode="tx_off">
+              <span class="mode-title">TX Off</span>
+              <span class="mode-desc">Mute base stations</span>
+            </button>
+          </div>
+
+          <div class="slider-group" id="txSectorControlGroup" style="display:none;">
+            <div class="slider-label">
+              <span>Sector Bore-Sight Azimuth</span>
+              <span class="mono" id="txSectorVal">42°</span>
+            </div>
+            <input type="range" id="txSectorSlider" min="0" max="360" step="2" value="42" />
+          </div>
+        </section>
+
         <!-- RIS Operating Mode -->
         <section class="card">
           <div class="card-header">

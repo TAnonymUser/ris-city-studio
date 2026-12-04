@@ -33,6 +33,153 @@ const RANDOM_PHASES = Array.from({ length: 64 }, (_, i) => {
   return (x - Math.floor(x)) * Math.PI * 2;
 });
 
+const TX_UCA_M = 12;
+const TX_UCA_KR = 2 * Math.PI * 0.92; // R = 0.92 * lambda circular phased array
+const TX_LUT_LEN = 720;               // 0.5-degree azimuth resolution
+
+/**
+ * Evaluate O(1) linear TX directional antenna gain multiplier at world azimuth angle (radians).
+ */
+export function evalTxGainLin(txCfg, azRad) {
+  if (!txCfg) return 1.0;
+  if (txCfg.isOff) return 0.0;
+  if (txCfg.isOmni) return 1.0;
+  let norm = azRad / (2 * Math.PI);
+  norm -= Math.floor(norm);
+  const idx = Math.min(TX_LUT_LEN - 1, Math.floor(norm * TX_LUT_LEN));
+  return txCfg.gainLut[idx];
+}
+
+/**
+ * Build per-transmitter directional beamforming / sector / omni lookup tables for params.txMode.
+ * Modes: 'omni' | 'sector' | 'beam_ris' | 'beam_rx' | 'dual_beam' | 'tx_off'
+ */
+export function buildTxConfigs(world, params, selectedId, transmitters, rises) {
+  const mode = params.txMode || 'omni';
+  const configs = new Map();
+  const receivers = world.receivers || [];
+  const selRx = receivers.find((r) => r.id === selectedId) || receivers[0] || null;
+
+  for (const tx of transmitters) {
+    if (mode === 'tx_off') {
+      configs.set(tx.id, { tx, mode, isOff: true, isOmni: false, gainLut: null, targetAngles: [] });
+      continue;
+    }
+    if (mode === 'omni') {
+      configs.set(tx.id, { tx, mode, isOff: false, isOmni: true, gainLut: null, targetAngles: [] });
+      continue;
+    }
+
+    const lut = new Float32Array(TX_LUT_LEN);
+
+    if (mode === 'sector') {
+      // 3GPP 120-deg cellular sector antenna (+5.5 dB bore gain, 65-deg 3dB beamwidth, 22 dB F/B)
+      const bore = tx.angle != null ? tx.angle : 0.73;
+      const bw3dB = (65 * Math.PI) / 180;
+      for (let i = 0; i < TX_LUT_LEN; i++) {
+        const phi = (i / TX_LUT_LEN) * 2 * Math.PI;
+        const dPhi = Math.atan2(Math.sin(phi - bore), Math.cos(phi - bore));
+        const attDb = -Math.min(12 * ((dPhi / bw3dB) ** 2), 22);
+        lut[i] = Math.pow(10, (5.5 + attDb) / 10);
+      }
+      configs.set(tx.id, { tx, mode, isOff: false, isOmni: false, gainLut: lut, targetAngles: [bore] });
+      continue;
+    }
+
+    // Phased-Array Digital Beamforming ('beam_ris' | 'beam_rx' | 'dual_beam')
+    let bestRis = null;
+    let bestRisScore = -Infinity;
+    for (const ris of rises) {
+      const d = Math.max(2, Math.hypot(ris.x - tx.x, ris.y - tx.y, (ris.z || 14) - (tx.z || 18)));
+      const blk = computePathBlockage3D(tx, ris, world.buildings, world.trees, params);
+      const sc = -20 * Math.log10(d) - blk.lossDb;
+      if (sc > bestRisScore) { bestRisScore = sc; bestRis = ris; }
+    }
+
+    const targetAngles = [];
+    if (mode === 'beam_ris') {
+      const tgt = bestRis || selRx;
+      if (tgt) targetAngles.push(Math.atan2(tgt.y - tx.y, tgt.x - tx.x));
+    } else if (mode === 'beam_rx') {
+      const tgt = selRx || bestRis;
+      if (tgt) targetAngles.push(Math.atan2(tgt.y - tx.y, tgt.x - tx.x));
+    } else if (mode === 'dual_beam') {
+      if (bestRis) targetAngles.push(Math.atan2(bestRis.y - tx.y, bestRis.x - tx.x));
+      if (selRx) targetAngles.push(Math.atan2(selRx.y - tx.y, selRx.x - tx.x));
+      else if (receivers[1]) targetAngles.push(Math.atan2(receivers[1].y - tx.y, receivers[1].x - tx.x));
+    }
+
+    if (targetAngles.length === 0) {
+      targetAngles.push(tx.angle != null ? tx.angle : 0.73);
+    }
+
+    // Synthesize normalized M-element Uniform Circular Array (UCA) weights
+    const wRe = new Float64Array(TX_UCA_M);
+    const wIm = new Float64Array(TX_UCA_M);
+    let wNormSq = 0;
+    for (let m = 0; m < TX_UCA_M; m++) {
+      const alphaM = (2 * Math.PI * m) / TX_UCA_M;
+      let re = 0, im = 0;
+      for (let t = 0; t < targetAngles.length; t++) {
+        const ph = -TX_UCA_KR * Math.cos(targetAngles[t] - alphaM);
+        re += Math.cos(ph);
+        im += Math.sin(ph);
+      }
+      wRe[m] = re;
+      wIm[m] = im;
+      wNormSq += re * re + im * im;
+    }
+    const scaleW = Math.sqrt(TX_UCA_M / Math.max(1e-12, wNormSq));
+    for (let m = 0; m < TX_UCA_M; m++) {
+      wRe[m] *= scaleW;
+      wIm[m] *= scaleW;
+    }
+
+    // Peak array directivity multiplier (+8.5 dB = 7.08x when coherent single beam; conserved power for dual beam)
+    const peakGainLin = Math.pow(10, 8.5 / 10);
+    const invM = 1 / TX_UCA_M;
+    for (let i = 0; i < TX_LUT_LEN; i++) {
+      const phi = (i / TX_LUT_LEN) * 2 * Math.PI;
+      let sRe = 0, sIm = 0;
+      for (let m = 0; m < TX_UCA_M; m++) {
+        const alphaM = (2 * Math.PI * m) / TX_UCA_M;
+        const propPh = TX_UCA_KR * Math.cos(phi - alphaM);
+        const c = Math.cos(propPh), s = Math.sin(propPh);
+        sRe += wRe[m] * c - wIm[m] * s;
+        sIm += wRe[m] * s + wIm[m] * c;
+      }
+      const afSq = (sRe * sRe + sIm * sIm) * invM * invM; // in [0..1]
+      lut[i] = Math.max(0.03, peakGainLin * afSq);
+    }
+
+    configs.set(tx.id, { tx, mode, isOff: false, isOmni: false, gainLut: lut, targetAngles });
+  }
+
+  return configs;
+}
+
+/**
+ * Compute 360-deg polar radiation pattern samples for a Transmitter (for 2D & 3D visualization).
+ */
+export function computeTxPolarPattern(tx, txCfg, numSamples = 120) {
+  if (!txCfg || txCfg.isOff) return null;
+  const samples = [];
+  let maxVal = 1e-9;
+  for (let i = 0; i <= numSamples; i++) {
+    const ang = (i / numSamples) * Math.PI * 2;
+    const gLin = evalTxGainLin(txCfg, ang);
+    const amp = Math.sqrt(gLin);
+    if (amp > maxVal) maxVal = amp;
+    samples.push({ worldAngle: ang, val: amp });
+  }
+  // Scale omni slightly compact (0.62) vs directional mainlobe (1.0) so directional gain jump is visually clear!
+  const omniScale = txCfg.isOmni ? 0.60 : 1.0;
+  for (let i = 0; i < samples.length; i++) {
+    samples[i].norm = Math.pow(samples[i].val / maxVal, 0.85) * omniScale;
+  }
+  return samples;
+}
+
 /**
  * True 3D segment vs axis-aligned building box [b.x..b.x+b.w] x [b.y..b.y+b.h] x [0..b.height].
  * Enables elevated UAVs flying above rooftops to achieve genuine 3D LOS!
@@ -259,7 +406,7 @@ function evalScatterFading(px, py, baseAmp, kWave, timeSec, dynamicFading, fadin
 /**
  * Evaluate direct + specular reflection + small-scale scatterer channel h_d from one Tx to Rx.
  */
-export function evaluateDirectChannel(tx, rx, world, params, includeRays = false) {
+export function evaluateDirectChannel(tx, rx, world, params, includeRays = false, txCfg = null) {
   const lambda = C_LIGHT / (params.freqGhz * 1e9);
   const kWave = (2 * Math.PI) / lambda;
   const wf = getWeatherRfFactors(params.freqGhz, params.weather || {});
@@ -267,7 +414,9 @@ export function evaluateDirectChannel(tx, rx, world, params, includeRays = false
   const z2 = rx.z != null ? rx.z : 1.6;
   const dist = Math.max(2.0, Math.hypot(rx.x - tx.x, rx.y - tx.y, z2 - z1));
 
-  const fsAmp = (lambda / (4 * Math.PI * dist)) * Math.sqrt(GT_LIN * GR_LIN);
+  const azDirect = Math.atan2(rx.y - tx.y, rx.x - tx.x);
+  const txDirAmp = Math.sqrt(evalTxGainLin(txCfg, azDirect));
+  const fsAmp = (lambda / (4 * Math.PI * dist)) * Math.sqrt(GT_LIN * GR_LIN) * txDirAmp;
   const blk = computePathBlockage3D(tx, rx, world.buildings, world.trees, params);
   const uavBsLossDb = tx.isUav ? computeUavPointingLossDb(tx, 8, params.freqGhz) * 0.45 : 0;
   const directAmp = fsAmp * Math.pow(10, -(blk.lossDb + uavBsLossDb) / 20);
@@ -277,13 +426,16 @@ export function evaluateDirectChannel(tx, rx, world, params, includeRays = false
   let hIm = directAmp * Math.sin(directPhase);
 
   let reflRays = [];
-  if (includeRays || params.fadingIntensity > 0) {
+  if ((includeRays || params.fadingIntensity > 0) && !(txCfg && txCfg.isOff)) {
     reflRays = findSpecularReflections3D(tx, rx, world.buildings);
     for (let i = 0; i < reflRays.length; i++) {
       const ray = reflRays[i];
+      const azRefl = Math.atan2(ray.y - tx.y, ray.x - tx.x);
+      const reflTxAmp = Math.sqrt(evalTxGainLin(txCfg, azRefl));
       const reflWeatherLoss = (ray.dist / 100.0) * wf.attenPer100mDb;
       const rAmp =
         ray.refl *
+        reflTxAmp *
         (lambda / (4 * Math.PI * Math.max(2, ray.dist))) *
         Math.sqrt(GT_LIN * GR_LIN) *
         Math.pow(10, -reflWeatherLoss / 20) *
@@ -335,7 +487,11 @@ export function evaluateDirectChannel(tx, rx, world, params, includeRays = false
 /**
  * Compute per-column RIS cascaded channel vector from Tx -> RIS (ground or Aerial RIS-UAV) -> target.
  */
-export function computeRisElementVector(tx, ris, target, world, params) {
+export function computeRisElementVector(tx, ris, target, world, params, txCfg = null) {
+  if (txCfg && txCfg.isOff) {
+    const preset = ELEMENT_PRESETS[params.elementPresetIdx];
+    return { active: false, nx: preset.nx, ny: preset.ny, aCol: 0, phases: null, blocked: true, cosIn: 0, cosOut: 0 };
+  }
   const preset = ELEMENT_PRESETS[params.elementPresetIdx];
   const { nx, ny } = preset;
   const lambda = C_LIGHT / (params.freqGhz * 1e9);
@@ -395,7 +551,10 @@ export function computeRisElementVector(tx, ris, target, world, params) {
   const beta = 0.92;
   // Aerial RIS-UAV uses slightly smaller physical payload aperture (0.75x) unless N is large
   const uavScale = ris.isAerial ? 0.88 : 1.0;
+  const azToRis = Math.atan2(ris.y - tx.y, ris.x - tx.x);
+  const txToRisAmp = Math.sqrt(evalTxGainLin(txCfg, azToRis));
   const aCol =
+    txToRisAmp *
     uavScale *
     ny *
     beta *
@@ -457,14 +616,16 @@ export function evalRisFromVector(vec, theta) {
 /**
  * Pick primary illuminating transmitter for a given RIS panel (strongest unblocked link).
  */
-function pickPrimaryTxForRis(ris, transmitters, world, params) {
+function pickPrimaryTxForRis(ris, transmitters, world, params, txConfigs = null) {
   if (transmitters.length === 0) return null;
   let best = transmitters[0];
   let bestScore = -Infinity;
   for (const tx of transmitters) {
     const d = Math.max(2, Math.hypot(tx.x - ris.x, tx.y - ris.y, (tx.z || 18) - (ris.z || 14)));
     const blk = computePathBlockage3D(tx, ris, world.buildings, world.trees, params);
-    const score = -20 * Math.log10(d) - blk.lossDb;
+    const txCfg = txConfigs ? txConfigs.get(tx.id) : null;
+    const txGainDb = txCfg ? 10 * Math.log10(Math.max(1e-6, evalTxGainLin(txCfg, Math.atan2(ris.y - tx.y, ris.x - tx.x)))) : 0;
+    const score = -20 * Math.log10(d) - blk.lossDb + txGainDb;
     if (score > bestScore) {
       bestScore = score;
       best = tx;
@@ -476,8 +637,9 @@ function pickPrimaryTxForRis(ris, transmitters, world, params) {
 /**
  * Optimize phases for EVERY active RIS (ground RIS + Aerial RIS-UAV).
  */
-export function optimizeAllRises(world, params, selectedId) {
+export function optimizeAllRises(world, params, selectedId, txConfigs = null) {
   const { transmitters, rises } = getActiveNodes(world);
+  const tCfgs = txConfigs || buildTxConfigs(world, params, selectedId, transmitters, rises);
   const receivers = world.receivers;
   const preset = ELEMENT_PRESETS[params.elementPresetIdx];
   const nx = preset.nx;
@@ -485,7 +647,7 @@ export function optimizeAllRises(world, params, selectedId) {
   const risConfigs = new Map();
   let effectiveSplit = params.splitRatio;
 
-  if (params.risMode === 'off' || transmitters.length === 0 || receivers.length === 0) {
+  if (params.risMode === 'off' || params.txMode === 'tx_off' || transmitters.length === 0 || receivers.length === 0) {
     for (const ris of rises) {
       risConfigs.set(ris.id, { ris, primaryTx: transmitters[0] || null, theta: new Float64Array(nx) });
     }
@@ -493,7 +655,8 @@ export function optimizeAllRises(world, params, selectedId) {
   }
 
   for (const ris of rises) {
-    const primaryTx = pickPrimaryTxForRis(ris, transmitters, world, params);
+    const primaryTx = pickPrimaryTxForRis(ris, transmitters, world, params, tCfgs);
+    const pTxCfg = primaryTx ? tCfgs.get(primaryTx.id) : null;
     const theta = new Float64Array(nx);
 
     if (params.risMode === 'specular') {
@@ -510,8 +673,8 @@ export function optimizeAllRises(world, params, selectedId) {
       continue;
     }
 
-    const hds = receivers.map((rx) => evaluateDirectChannel(primaryTx, rx, world, params, false));
-    const vecs = receivers.map((rx) => computeRisElementVector(primaryTx, ris, rx, world, params));
+    const hds = receivers.map((rx) => evaluateDirectChannel(primaryTx, rx, world, params, false, pTxCfg));
+    const vecs = receivers.map((rx) => computeRisElementVector(primaryTx, ris, rx, world, params, pTxCfg));
     const phiDs = hds.map((h) => Math.atan2(h.im, h.re));
 
     // Focus single receiver (Rx1, Rx2, or Selected Rx)
@@ -675,6 +838,7 @@ export function dbmFromWatts(pWatts) {
 }
 
 export function shannonMbps(rxPowerDbm) {
+  if (rxPowerDbm <= -145) return 0;
   const snrDb = rxPowerDbm - NOISE_FLOOR_DBM;
   const snrLin = Math.pow(10, snrDb / 10);
   return (BANDWIDTH_HZ * Math.log2(1 + Math.max(0, snrLin))) / 1e6;
@@ -685,8 +849,10 @@ export function shannonMbps(rxPowerDbm) {
  */
 export function evaluateSystem(world, params, selectedId) {
   const { transmitters, rises } = getActiveNodes(world);
-  const { risConfigs, effectiveSplit } = optimizeAllRises(world, params, selectedId);
+  const txConfigs = buildTxConfigs(world, params, selectedId, transmitters, rises);
+  const { risConfigs, effectiveSplit } = optimizeAllRises(world, params, selectedId, txConfigs);
   const risOff = params.risMode === 'off';
+  const txOff = params.txMode === 'tx_off';
 
   const rxResults = [];
   let sumRateMbps = 0;
@@ -704,43 +870,46 @@ export function evaluateSystem(world, params, selectedId) {
     const directLinks = [];
     const risLinks = [];
 
-    for (const tx of transmitters) {
-      const txPowerW = Math.pow(10, ((params.txPowerDbm + (tx.powerOffsetDb || 0)) - 30) / 10);
-      const direct = evaluateDirectChannel(tx, rx, world, params, true);
-      if (!direct.blocked) anyUnblockedDirect = true;
-      totalPaths += 1 + direct.reflRays.length;
-      directLinks.push({ tx, direct });
+    if (!txOff) {
+      for (const tx of transmitters) {
+        const txCfg = txConfigs.get(tx.id);
+        const txPowerW = Math.pow(10, ((params.txPowerDbm + (tx.powerOffsetDb || 0)) - 30) / 10);
+        const direct = evaluateDirectChannel(tx, rx, world, params, true, txCfg);
+        if (!direct.blocked) anyUnblockedDirect = true;
+        totalPaths += 1 + direct.reflRays.length;
+        directLinks.push({ tx, direct });
 
-      let sumRe = direct.re;
-      let sumIm = direct.im;
-      let risSumRe = 0;
-      let risSumIm = 0;
+        let sumRe = direct.re;
+        let sumIm = direct.im;
+        let risSumRe = 0;
+        let risSumIm = 0;
 
-      if (!risOff) {
-        for (const ris of rises) {
-          const cfg = risConfigs.get(ris.id);
-          const vec = computeRisElementVector(tx, ris, rx, world, params);
-          const rCh = evalRisFromVector(vec, cfg ? cfg.theta : null);
-          sumRe += rCh.re;
-          sumIm += rCh.im;
-          risSumRe += rCh.re;
-          risSumIm += rCh.im;
+        if (!risOff) {
+          for (const ris of rises) {
+            const cfg = risConfigs.get(ris.id);
+            const vec = computeRisElementVector(tx, ris, rx, world, params, txCfg);
+            const rCh = evalRisFromVector(vec, cfg ? cfg.theta : null);
+            sumRe += rCh.re;
+            sumIm += rCh.im;
+            risSumRe += rCh.re;
+            risSumIm += rCh.im;
 
-          if (vec.active) {
-            if (!vec.blocked) totalPaths++;
-            const risPathDbm = dbmFromWatts(txPowerW * rCh.mag * rCh.mag);
-            if (ris.isAerial && risPathDbm > -86) anyUavBoost = true;
-            // Record beam ray for primary Tx->RIS->Rx visualization
-            if (cfg && cfg.primaryTx && cfg.primaryTx.id === tx.id) {
-              risLinks.push({ tx, ris, vec, risPathDbm });
+            if (vec.active) {
+              if (!vec.blocked) totalPaths++;
+              const risPathDbm = dbmFromWatts(txPowerW * rCh.mag * rCh.mag);
+              if (ris.isAerial && risPathDbm > -86) anyUavBoost = true;
+              // Record beam ray for primary Tx->RIS->Rx visualization
+              if (cfg && cfg.primaryTx && cfg.primaryTx.id === tx.id) {
+                risLinks.push({ tx, ris, vec, risPathDbm });
+              }
             }
           }
         }
-      }
 
-      directWatts += txPowerW * (direct.re * direct.re + direct.im * direct.im);
-      risOnlyWatts += txPowerW * (risSumRe * risSumRe + risSumIm * risSumIm);
-      totalWatts += txPowerW * (sumRe * sumRe + sumIm * sumIm);
+        directWatts += txPowerW * (direct.re * direct.re + direct.im * direct.im);
+        risOnlyWatts += txPowerW * (risSumRe * risSumRe + risSumIm * risSumIm);
+        totalWatts += txPowerW * (sumRe * sumRe + sumIm * sumIm);
+      }
     }
 
     const directDbm = dbmFromWatts(directWatts);
@@ -790,6 +959,7 @@ export function evaluateSystem(world, params, selectedId) {
   return {
     transmitters,
     rises,
+    txConfigs,
     risConfigs,
     effectiveSplit,
     rxResults,
@@ -860,16 +1030,20 @@ export function computeRisPolarPattern(ris, primaryTx, params, theta, numSamples
  */
 export function evaluatePointDbm(px, py, world, params, telemetry) {
   const pt = { x: px, y: py, z: 1.6 };
-  const { transmitters, rises } = telemetry;
+  const { transmitters, rises, txConfigs } = telemetry;
   const risOff = params.risMode === 'off';
+  if (params.txMode === 'tx_off') {
+    return { totalDbm: -150, directDbm: -150, gainDb: 0, blocked: true };
+  }
 
   let totW = 0;
   let dirW = 0;
   let allBlocked = true;
 
   for (const tx of transmitters) {
+    const txCfg = txConfigs ? txConfigs.get(tx.id) : null;
     const txW = Math.pow(10, ((params.txPowerDbm + (tx.powerOffsetDb || 0)) - 30) / 10);
-    const direct = evaluateDirectChannel(tx, pt, world, params, false);
+    const direct = evaluateDirectChannel(tx, pt, world, params, false, txCfg);
     if (!direct.blocked) allBlocked = false;
 
     let re = direct.re;
@@ -877,7 +1051,7 @@ export function evaluatePointDbm(px, py, world, params, telemetry) {
     if (!risOff) {
       for (const ris of rises) {
         const cfg = telemetry.risConfigs.get(ris.id);
-        const vec = computeRisElementVector(tx, ris, pt, world, params);
+        const vec = computeRisElementVector(tx, ris, pt, world, params, txCfg);
         if (vec.active) {
           const rCh = evalRisFromVector(vec, cfg ? cfg.theta : null);
           re += rCh.re;
@@ -931,7 +1105,10 @@ export function computeHeatmapGrid(world, params, telemetry, cols = 104, rows = 
 
   // Precompute Tx-to-RIS constants for fast inner loop
   const risOff = params.risMode === 'off';
-  const txPrep = transmitters.map((tx) => {
+  const txOff = params.txMode === 'tx_off';
+  const txConfigs = telemetry.txConfigs;
+  const txPrep = txOff ? [] : transmitters.map((tx) => {
+    const txCfg = txConfigs ? txConfigs.get(tx.id) : null;
     const txW = Math.pow(10, ((params.txPowerDbm + (tx.powerOffsetDb || 0)) - 30) / 10);
     const zTx = tx.z != null ? tx.z : 18;
     const txUavLoss = tx.isUav ? computeUavPointingLossDb(tx, 8, params.freqGhz) * 0.45 : 0;
@@ -956,7 +1133,9 @@ export function computeHeatmapGrid(world, params, telemetry, cols = 104, rows = 
         const blk1 = computePathBlockage3D(tx, ris, buildings, trees, params);
         const uavJitter = ris.isAerial ? computeUavPointingLossDb(ris, nx, params.freqGhz) : 0;
         const uavScale = ris.isAerial ? 0.88 : 1.0;
+        const txToRisAmp = Math.sqrt(evalTxGainLin(txCfg, Math.atan2(ris.y - tx.y, ris.x - tx.x)));
         const risConst =
+          txToRisAmp *
           uavScale *
           ny *
           0.92 *
@@ -976,7 +1155,7 @@ export function computeHeatmapGrid(world, params, telemetry, cols = 104, rows = 
         });
       }
     }
-    return { tx, txW, zTx, txUavLoss, risEntries };
+    return { tx, txCfg, txW, zTx, txUavLoss, risEntries };
   });
 
   const cellW = WORLD_W / cols;
@@ -1015,9 +1194,10 @@ export function computeHeatmapGrid(world, params, telemetry, cols = 104, rows = 
       let totalWatts = 0;
 
       for (let ti = 0; ti < txPrep.length; ti++) {
-        const { tx, txW, zTx, txUavLoss, risEntries } = txPrep[ti];
+        const { tx, txCfg, txW, zTx, txUavLoss, risEntries } = txPrep[ti];
         const dist = Math.max(2, Math.hypot(px - tx.x, py - tx.y, pz - zTx));
-        const fsAmp = (lamOver4Pi / dist) * sqrtGtGr;
+        const txCellAmp = txCfg && !txCfg.isOmni ? Math.sqrt(evalTxGainLin(txCfg, Math.atan2(py - tx.y, px - tx.x))) : 1.0;
+        const fsAmp = (lamOver4Pi / dist) * sqrtGtGr * txCellAmp;
 
         let lossDb = 0;
         let blocked = false;

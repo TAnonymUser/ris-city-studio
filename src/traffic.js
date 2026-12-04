@@ -531,3 +531,196 @@ export function stepCarTraffic(car, world, dt) {
 
   return true;
 }
+
+/**
+ * Check if a pedestrian at (x, y) collides with any Building, Tree, Lamppost, or Map Boundary.
+ * Returns { hit: true, kind: 'Building'|'Tree'|'Lamppost'|'Boundary', nx, ny } or null if clear.
+ */
+export function checkPersonCollision(x, y, world, pad = 0.78) {
+  if (!world) return null;
+
+  // 1. Buildings
+  for (const b of world.buildings || []) {
+    if (x >= b.x - pad && x <= b.x + b.w + pad && y >= b.y - pad && y <= b.y + b.h + pad) {
+      const cx = Math.max(b.x, Math.min(b.x + b.w, x));
+      const cy = Math.max(b.y, Math.min(b.y + b.h, y));
+      let dx = x - cx;
+      let dy = y - cy;
+      if (Math.hypot(dx, dy) < 1e-4) {
+        // Point is strictly inside building footprint -> push toward nearest facade
+        const dL = Math.abs(x - b.x), dR = Math.abs(b.x + b.w - x);
+        const dT = Math.abs(y - b.y), dB = Math.abs(b.y + b.h - y);
+        const m = Math.min(dL, dR, dT, dB);
+        if (m === dL) { dx = -1; dy = 0; }
+        else if (m === dR) { dx = 1; dy = 0; }
+        else if (m === dT) { dx = 0; dy = -1; }
+        else { dx = 0; dy = 1; }
+      }
+      const len = Math.hypot(dx, dy) || 1;
+      return { hit: true, kind: 'Building', nx: dx / len, ny: dy / len };
+    }
+  }
+
+  // 2. Trees
+  for (const tr of world.trees || []) {
+    const rTree = Math.max(1.45, Math.min(2.05, (tr.radius || 2.4) * 0.56 + 0.35));
+    const dx = x - tr.x;
+    const dy = y - tr.y;
+    const d = Math.hypot(dx, dy);
+    if (d <= rTree) {
+      const len = d > 1e-4 ? d : 1;
+      return { hit: true, kind: 'Tree', nx: d > 1e-4 ? dx / len : 1, ny: d > 1e-4 ? dy / len : 0 };
+    }
+  }
+
+  // 3. Street Lampposts
+  for (const l of world.lamps || []) {
+    const dx = x - l.x;
+    const dy = y - l.y;
+    const d = Math.hypot(dx, dy);
+    if (d <= 1.25) {
+      const len = d > 1e-4 ? d : 1;
+      return { hit: true, kind: 'Lamppost', nx: d > 1e-4 ? dx / len : 0, ny: d > 1e-4 ? dy / len : 1 };
+    }
+  }
+
+  // 4. World Map Boundaries
+  if (x < 2.2) return { hit: true, kind: 'Boundary', nx: 1, ny: 0 };
+  if (x > WORLD_W - 2.2) return { hit: true, kind: 'Boundary', nx: -1, ny: 0 };
+  if (y < 2.2) return { hit: true, kind: 'Boundary', nx: 0, ny: 1 };
+  if (y > WORLD_H - 2.2) return { hit: true, kind: 'Boundary', nx: 0, ny: -1 };
+
+  return null;
+}
+
+/**
+ * Pick a guaranteed clear new walking direction away from a collided Tree, Lamppost, or Building.
+ */
+export function chooseClearPersonHeading(person, hit, world) {
+  const inHdg = person.heading || 0;
+  const vx = Math.cos(inHdg);
+  const vy = Math.sin(inHdg);
+  const awayAng = Math.atan2(hit.ny, hit.nx);
+  const dot = vx * hit.nx + vy * hit.ny;
+  let reflAng = awayAng;
+  if (dot < -0.05) {
+    reflAng = Math.atan2(vy - 2 * dot * hit.ny, vx - 2 * dot * hit.nx);
+  }
+
+  person._turnCount = (person._turnCount || 0) + 1;
+  const sign = person._turnCount % 2 === 0 ? 1 : -1;
+
+  const candidates = [
+    reflAng + sign * 0.45,
+    reflAng - sign * 0.45,
+    awayAng + sign * 0.72,
+    awayAng - sign * 0.72,
+    reflAng,
+    awayAng + sign * 1.25,
+    awayAng - sign * 1.25,
+    awayAng,
+    inHdg + Math.PI
+  ];
+
+  for (const cand of candidates) {
+    // Ensure the heading genuinely changes direction relative to incoming blocked heading
+    const diff = Math.abs(Math.atan2(Math.sin(cand - inHdg), Math.cos(cand - inHdg)));
+    if (diff < 0.35) continue;
+    const tx1 = person.x + Math.cos(cand) * 1.35;
+    const ty1 = person.y + Math.sin(cand) * 1.35;
+    const tx2 = person.x + Math.cos(cand) * 2.65;
+    const ty2 = person.y + Math.sin(cand) * 2.65;
+    if (!checkPersonCollision(tx1, ty1, world) && !checkPersonCollision(tx2, ty2, world)) {
+      return Math.atan2(Math.sin(cand), Math.cos(cand));
+    }
+  }
+  return awayAng;
+}
+
+/**
+ * Step autonomous or waypoint pedestrian walking:
+ * Whenever a person hits a Tree, Lamppost, or Building, they STOP and CHANGE DIRECTION!
+ */
+export function stepPersonWalking(person, world, dt) {
+  if (person.turnNoticeTimer > 0) {
+    person.turnNoticeTimer = Math.max(0, person.turnNoticeTimer - dt);
+  }
+
+  // If newly placed obstacle overlaps current position, push gently outside & stop/turn
+  const curHit = checkPersonCollision(person.x, person.y, world);
+  if (curHit) {
+    for (let k = 0; k < 10; k++) {
+      person.x = Math.max(2.3, Math.min(WORLD_W - 2.3, person.x + curHit.nx * 0.4));
+      person.y = Math.max(2.3, Math.min(WORLD_H - 2.3, person.y + curHit.ny * 0.4));
+      if (!checkPersonCollision(person.x, person.y, world)) break;
+    }
+    person.currentSpeed = 0;
+    person.pauseTimer = 0.55;
+    person.lastObstacleHit = curHit.kind;
+    person.turnNoticeTimer = 1.8;
+    person.heading = chooseClearPersonHeading(person, curHit, world);
+    person.freeWalk = true;
+    person.waypoint = null;
+    return true;
+  }
+
+  // Hold complete stop while pausing at a Tree, Lamppost, or Building before walking in new direction
+  if (person.pauseTimer > 0) {
+    person.pauseTimer = Math.max(0, person.pauseTimer - dt);
+    person.currentSpeed = 0;
+    return false;
+  }
+
+  const spd = person.speed || 0;
+  if (spd < 0.05) {
+    person.currentSpeed = 0;
+    return false;
+  }
+
+  // Steer toward manual waypoint or initial sidewalk route if not deflected into free-walk
+  if (person.waypoint) {
+    const dx = person.waypoint.x - person.x;
+    const dy = person.waypoint.y - person.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 1.0) {
+      person.waypoint = null;
+      person.currentSpeed = 0;
+      return false;
+    }
+    person.heading = Math.atan2(dy, dx);
+  } else if (!person.freeWalk && person.route && person.route.length >= 2) {
+    if (person.routeIdx == null) person.routeIdx = 1 % person.route.length;
+    const tgt = person.route[person.routeIdx];
+    const dx = tgt.x - person.x;
+    const dy = tgt.y - person.y;
+    if (Math.hypot(dx, dy) < 1.1) {
+      person.routeIdx = (person.routeIdx + 1) % person.route.length;
+      const nextTgt = person.route[person.routeIdx];
+      person.heading = Math.atan2(nextTgt.y - person.y, nextTgt.x - person.x);
+    } else {
+      person.heading = Math.atan2(dy, dx);
+    }
+  }
+
+  const step = spd * dt;
+  const nx = person.x + Math.cos(person.heading) * step;
+  const ny = person.y + Math.sin(person.heading) * step;
+
+  const hit = checkPersonCollision(nx, ny, world);
+  if (hit) {
+    // Hit a Tree, Lamppost, Building, or Map Boundary -> STOP and CHANGE DIRECTION!
+    person.currentSpeed = 0;
+    person.pauseTimer = 0.55;
+    person.lastObstacleHit = hit.kind;
+    person.turnNoticeTimer = 1.8;
+    person.heading = chooseClearPersonHeading(person, hit, world);
+    person.freeWalk = true;
+    person.waypoint = null;
+    return true;
+  }
+
+  person.x = nx;
+  person.y = ny;
+  person.currentSpeed = spd;
+  return true;
+}

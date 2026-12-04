@@ -992,10 +992,10 @@ export class SimRenderer3D {
     this._buildUavEffects(triVerts, lineVerts, world.uavs, telemetry, params, povDroneId);
     this._buildNodeGlows(triVerts, lineVerts, world, params, uiState, povCarId);
 
-    if (params.showBeamPattern && polarPatterns && params.risMode !== 'off') {
+    if (params.showBeamPattern && polarPatterns) {
       for (const item of polarPatterns) {
         if (item.ris.id === povDroneId) continue; // keep FPV drone lens clear
-        this._buildPolarDome3D(triVerts, lineVerts, item.ris, item.samples);
+        this._buildPolarDome3D(triVerts, lineVerts, item.ris, item.samples, Boolean(item.isTx));
       }
     }
     if (params.showRays && telemetry) {
@@ -1365,8 +1365,9 @@ export class SimRenderer3D {
           );
         }
       } else {
-        // Stylized 3D Pedestrian (walking animation stride!)
-        const stride = params.trafficEnabled && rx.autoMove ? Math.sin(params.animTime * 8.5) * 0.35 : 0;
+        // Stylized 3D Pedestrian (walking animation stride — pauses cleanly when stopped at an obstacle!)
+        const isWalking = (rx.currentSpeed || 0) > 0.15 && !(rx.pauseTimer > 0);
+        const stride = isWalking ? Math.sin(params.animTime * 8.5) * 0.35 : 0;
         // Left & right legs
         this._pushOrientedBox(
           out,
@@ -1568,27 +1569,30 @@ export class SimRenderer3D {
     }
   }
 
-  _buildPolarDome3D(triOut, lineOut, ris, samples) {
-    const origin = to3D(ris.x, ris.y, ris.z || 14);
-    const maxR = ris.isAerial ? 18.0 : 23.0;
+  _buildPolarDome3D(triOut, lineOut, node, samples, isTx = false) {
+    const origin = to3D(node.x, node.y, node.z || (isTx ? 18 : 14));
+    const maxR = isTx ? 21.0 : node.isAerial ? 18.0 : 23.0;
     const step = 2;
-    const colBase = ris.isAerial ? [0.65, 0.52, 0.98] : [0.22, 0.75, 0.98];
+    const colBase = isTx ? [0.98, 0.65, 0.14] : node.isAerial ? [0.65, 0.52, 0.98] : [0.22, 0.75, 0.98];
 
     for (let i = 0; i < samples.length - step; i += step) {
       const s0 = samples[i];
       const s1 = samples[Math.min(samples.length - 1, i + step)];
       const r0 = s0.norm * maxR;
       const r1 = s1.norm * maxR;
-      const drop0 = ris.isAerial ? -r0 * 0.42 : 0;
-      const drop1 = ris.isAerial ? -r1 * 0.42 : 0;
+      const drop0 = isTx ? -r0 * 0.28 : node.isAerial ? -r0 * 0.42 : 0;
+      const drop1 = isTx ? -r1 * 0.28 : node.isAerial ? -r1 * 0.42 : 0;
 
       const p0 = [origin[0] + Math.cos(s0.worldAngle) * r0, origin[1] + drop0, origin[2] + Math.sin(s0.worldAngle) * r0];
       const p1 = [origin[0] + Math.cos(s1.worldAngle) * r1, origin[1] + drop1, origin[2] + Math.sin(s1.worldAngle) * r1];
 
-      const cCenter = [...colBase, 0.30];
-      const cTip = [...colBase, 0.11];
+      const cCenter = [...colBase, isTx ? 0.26 : 0.30];
+      const cTip = [...colBase, 0.10];
       triOut.push(...origin, ...cCenter, ...p0, ...cTip, ...p1, ...cTip);
-      lineOut.push(...p0, colBase[0] + 0.2, colBase[1] + 0.15, 1.0, 0.65, ...p1, colBase[0] + 0.2, colBase[1] + 0.15, 1.0, 0.65);
+      const edgeR = Math.min(1, colBase[0] + 0.18);
+      const edgeG = Math.min(1, colBase[1] + 0.15);
+      const edgeB = isTx ? 0.42 : 1.0;
+      lineOut.push(...p0, edgeR, edgeG, edgeB, 0.68, ...p1, edgeR, edgeG, edgeB, 0.68);
     }
   }
 
@@ -1837,7 +1841,13 @@ export class SimRenderer3D {
     };
 
     for (const tx of world.transmitters) {
-      drawTag(to3D(tx.x, tx.y, (tx.z || 18) + 2.5), `${tx.label} • ${tx.z.toFixed(0)}m`, '#f59e0b', uiState.selectedId === tx.id);
+      const isTxOff = params.txMode === 'tx_off';
+      drawTag(
+        to3D(tx.x, tx.y, (tx.z || 18) + 2.5),
+        isTxOff ? `${tx.label} (OFF)` : `${tx.label} • ${tx.z.toFixed(0)}m`,
+        isTxOff ? '#94a3b8' : '#f59e0b',
+        uiState.selectedId === tx.id
+      );
     }
     for (const ris of world.rises) {
       drawTag(
@@ -1865,7 +1875,17 @@ export class SimRenderer3D {
       const res = rxMap.get(rx.id);
       const icon = rx.rxType === 'car' ? '🚗' : '🚶';
       const dbm = res ? `${res.totalDbm.toFixed(0)} dBm` : '';
-      drawTag(to3D(rx.x, rx.y, (rx.z || 1.6) + 2.2), `${icon} ${rx.label} • ${dbm}`, rx.color, uiState.selectedId === rx.id);
+      let tagText = `${icon} ${rx.label} • ${dbm}`;
+      let tagAccent = rx.color;
+      if (rx.rxType === 'person') {
+        if (rx.pauseTimer > 0) {
+          tagText = `🛑 ${rx.label} • Stopped (${rx.lastObstacleHit || 'Obstacle'})`;
+          tagAccent = '#fbbf24';
+        } else if (rx.turnNoticeTimer > 0) {
+          tagText = `↺ ${rx.label} • Turned • ${dbm}`;
+        }
+      }
+      drawTag(to3D(rx.x, rx.y, (rx.z || 1.6) + 2.2), tagText, tagAccent, uiState.selectedId === rx.id);
     }
 
     // Aerospace FPV Cockpit HUD when riding inside Drone POV!

@@ -14,7 +14,14 @@ It models multi-transmitter, multi-RIS, and aerial drone (**UAV**) links serving
 
 ## Key Capabilities
 
-### 1. Reconfigurable Intelligent Surface (RIS) & RF Channel Physics
+### 1. Transmitter (TX) & Reconfigurable Intelligent Surface (RIS) RF Physics
+- **TX Operating Modes**:
+  - **Omnidirectional (`360°`)** — Uniform cell broadcast baseline
+  - **Sector `120°`** — Steerable 3GPP directional sector antenna (`+5.5 dB` bore-sight gain)
+  - **Beam → RIS** — Active gNB phased-array backhaul beam focused directly onto the RIS (`+8.5 dB` array gain)
+  - **Track Selected Rx** — Maximum Ratio Transmission (MRT) beam tracking moving vehicles or pedestrians
+  - **Joint RIS + Rx** — Simultaneous multi-lobe precoding illuminating both RIS panels and receivers
+  - **TX Off** — Base station standby / mute
 - **RIS Operating Modes**:
   - **RIS Off** — Baseline urban shadowing & multipath fading
   - **Passive Mirror ($\theta_n = 0$)** — Specular reflection obeying Snell's law
@@ -40,7 +47,7 @@ It models multi-transmitter, multi-RIS, and aerial drone (**UAV**) links serving
 - **Automatic Intersections, Crosswalks & Traffic Lights**: Whenever two user-drawn roads cross, the simulator automatically installs a **4-way intersection** complete with **4 zebra crosswalks**, **white stop bars**, **cantilevered 3D/2D traffic lights**, streetlamps, and connected right-hand vehicle lanes.
 - **Right-Hand Traffic Rules**: Opposing lanes move in opposite directions, perform smooth curved turns at intersections (and U-turns at road ends), maintain safe car-following distance, and yield to pedestrians.
 - **Working 4-Way Traffic Lights**: Staggered Green → Yellow → All-Red → Red signals at every intersection with glowing brake lights on stopping cars and an interactive **Switch Lights** button.
-- **Interactive Receiver Control**: Select any **Car** or **Pedestrian** to drive/walk manually (`WASD` / Arrow Keys or D-Pad), set click-to-move destinations (`Alt + Click`), drag directly in 3D/2D, or adjust speed.
+- **Interactive Receiver Control & Pedestrian Obstacle Avoidance**: Select any **Car** or **Pedestrian** to drive/walk manually (`WASD` / Arrow Keys or D-Pad), set click-to-move destinations (`Alt + Click`), or adjust speed. Walking pedestrians physically detect **trees**, **lampposts**, and **buildings**—stopping on contact before turning onto a clear path.
 
 ### 3. Multi-Node Deployment, Drones (UAVs), Car POV & Drone POV
 - Dynamically deploy additional **Base Stations (`+ Tx`)**, **RIS Panels (`+ RIS`)**, **Drones (`+ UAV`)**, **Cars (`+ 🚗`)**, **Pedestrians (`+ 🚶`)**, **Trees (`+ 🌳`)**, and **Buildings (`+ 🏢`)**.

@@ -48,8 +48,18 @@ export function makeTree(x, y, kind = null, height = null) {
   };
 }
 
-export function makeTx(x, y, label = 'Tx 1', z = 18) {
-  return { id: nextId('tx'), kind: 'tx', label, x, y, z, powerOffsetDb: 0, active: true };
+export function makeTx(x, y, label = 'Tx 1', z = 18, angleDeg = 42) {
+  return {
+    id: nextId('tx'),
+    kind: 'tx',
+    label,
+    x,
+    y,
+    z,
+    angle: (angleDeg * Math.PI) / 180,
+    powerOffsetDb: 0,
+    active: true
+  };
 }
 
 export function makeRis(x, y, angleDeg = 135, label = 'RIS 1', z = 14) {

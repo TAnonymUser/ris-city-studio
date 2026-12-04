@@ -116,10 +116,10 @@ export class SimRenderer2D {
       this._drawHeatmap(ctx, heatmap, vx, vy, vw, vh);
     }
 
-    // 4. RIS Polar Radiation Lobes
-    if (params.showBeamPattern && polarPatterns && params.risMode !== 'off') {
+    // 4. TX & RIS Polar Radiation Lobes
+    if (params.showBeamPattern && polarPatterns) {
       for (const item of polarPatterns) {
-        this._drawPolarPattern(ctx, item.ris, item.samples, scale);
+        this._drawPolarPattern(ctx, item.ris, item.samples, scale, Boolean(item.isTx));
       }
     }
 
@@ -189,7 +189,7 @@ export class SimRenderer2D {
       this._drawReceiver(ctx, rx, rxMap.get(rx.id), uiState.selectedId === rx.id, scale);
     }
     for (const tx of world.transmitters) {
-      this._drawTx(ctx, tx, params.animTime, uiState.selectedId === tx.id);
+      this._drawTx(ctx, tx, params, uiState.selectedId === tx.id, scale);
     }
     for (const ris of world.rises) {
       const cfg = telemetry && telemetry.risConfigs.get(ris.id);
@@ -443,27 +443,36 @@ export class SimRenderer2D {
     ctx.restore();
   }
 
-  _drawPolarPattern(ctx, ris, samples, scale) {
-    const origin = this.worldToScreen(ris.x, ris.y);
-    const maxRadiusPx = (ris.isAerial ? 18 : 22) * scale;
+  _drawPolarPattern(ctx, node, samples, scale, isTx = false) {
+    const origin = this.worldToScreen(node.x, node.y);
+    const maxRadiusPx = (isTx ? 21 : node.isAerial ? 18 : 22) * scale;
 
     ctx.save();
     ctx.beginPath();
-    ctx.moveTo(origin.x, origin.y);
+    if (!isTx && !node.isAerial) ctx.moveTo(origin.x, origin.y);
     for (let i = 0; i < samples.length; i++) {
       const s = samples[i];
       const r = s.norm * maxRadiusPx;
-      ctx.lineTo(origin.x + Math.cos(s.worldAngle) * r, origin.y + Math.sin(s.worldAngle) * r);
+      const px = origin.x + Math.cos(s.worldAngle) * r;
+      const py = origin.y + Math.sin(s.worldAngle) * r;
+      if (i === 0 && (isTx || node.isAerial)) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
     }
     ctx.closePath();
 
     const grad = ctx.createRadialGradient(origin.x, origin.y, 4, origin.x, origin.y, maxRadiusPx);
-    grad.addColorStop(0, ris.isAerial ? 'rgba(167, 139, 250, 0.36)' : 'rgba(56, 189, 248, 0.38)');
-    grad.addColorStop(1, 'rgba(56, 189, 248, 0.04)');
+    if (isTx) {
+      grad.addColorStop(0, 'rgba(245, 158, 11, 0.34)');
+      grad.addColorStop(1, 'rgba(245, 158, 11, 0.03)');
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.68)';
+    } else {
+      grad.addColorStop(0, node.isAerial ? 'rgba(167, 139, 250, 0.36)' : 'rgba(56, 189, 248, 0.38)');
+      grad.addColorStop(1, 'rgba(56, 189, 248, 0.04)');
+      ctx.strokeStyle = node.isAerial ? 'rgba(196, 181, 253, 0.65)' : 'rgba(125, 211, 252, 0.68)';
+    }
     ctx.fillStyle = grad;
     ctx.fill();
-    ctx.strokeStyle = ris.isAerial ? 'rgba(196, 181, 253, 0.65)' : 'rgba(125, 211, 252, 0.68)';
-    ctx.lineWidth = 1.2;
+    ctx.lineWidth = 1.25;
     ctx.stroke();
     ctx.restore();
   }
@@ -688,30 +697,46 @@ export class SimRenderer2D {
     ctx.restore();
   }
 
-  _drawTx(ctx, tx, animTime, selected) {
+  _drawTx(ctx, tx, params, selected, scale = 1) {
     const p = this.worldToScreen(tx.x, tx.y);
+    const isOff = params && params.txMode === 'tx_off';
+    const animTime = params ? params.animTime : 0;
     ctx.save();
     if (selected) this._drawSelectionRing(ctx, p.x, p.y, 17, '#f59e0b');
-    for (let i = 0; i < 2; i++) {
-      const ph = (animTime * 0.65 + i * 0.5) % 1;
-      ctx.strokeStyle = `rgba(245, 158, 11, ${(1 - ph) * 0.48})`;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, 9 + ph * 20, 0, Math.PI * 2);
-      ctx.stroke();
+    if (!isOff) {
+      for (let i = 0; i < 2; i++) {
+        const ph = (animTime * 0.65 + i * 0.5) % 1;
+        ctx.strokeStyle = `rgba(245, 158, 11, ${(1 - ph) * 0.48})`;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 9 + ph * 20, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      if (params && params.txMode === 'sector') {
+        const ang = tx.angle != null ? tx.angle : 0.73;
+        const rSec = Math.max(20, 5.8 * scale);
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.85)';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(p.x + Math.cos(ang) * rSec, p.y + Math.sin(ang) * rSec);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
     }
     ctx.fillStyle = '#0f172a';
-    ctx.strokeStyle = '#f59e0b';
+    ctx.strokeStyle = isOff ? '#64748b' : '#f59e0b';
     ctx.lineWidth = 2.4;
     ctx.beginPath();
     ctx.arc(p.x, p.y, 10, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#fbbf24';
+    ctx.fillStyle = isOff ? '#94a3b8' : '#fbbf24';
     ctx.beginPath();
     ctx.arc(p.x, p.y, 3.6, 0, Math.PI * 2);
     ctx.fill();
-    this._drawPillLabel(ctx, p.x, p.y - 19, tx.label, '#f59e0b');
+    this._drawPillLabel(ctx, p.x, p.y - 19, isOff ? `${tx.label} (OFF)` : tx.label, isOff ? '#94a3b8' : '#f59e0b');
     ctx.restore();
   }
 
@@ -915,7 +940,17 @@ export class SimRenderer2D {
 
     ctx.restore();
     const sub = res ? `${res.totalDbm.toFixed(0)} dBm` : '';
-    this._drawPillLabel(ctx, p.x, p.y + 19, `${rx.label} • ${sub}`, rx.color);
+    let rxText = `${rx.label} • ${sub}`;
+    let rxAccent = rx.color;
+    if (rx.rxType === 'person') {
+      if (rx.pauseTimer > 0) {
+        rxText = `🛑 ${rx.label} • Stopped (${rx.lastObstacleHit || 'Obstacle'})`;
+        rxAccent = '#fbbf24';
+      } else if (rx.turnNoticeTimer > 0) {
+        rxText = `↺ ${rx.label} • Turned • ${sub}`;
+      }
+    }
+    this._drawPillLabel(ctx, p.x, p.y + 19, rxText, rxAccent);
   }
 
   _drawSelectionRing(ctx, cx, cy, r, color) {

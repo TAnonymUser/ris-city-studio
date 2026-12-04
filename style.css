@@ -440,6 +440,11 @@ html, body {
 }
 .badge.off { background: rgba(148, 163, 184, 0.14); color: var(--text-secondary); border-color: rgba(148, 163, 184, 0.25); }
 .badge-gain { background: rgba(52, 211, 153, 0.16); color: #34d399; border-color: rgba(52, 211, 153, 0.35); }
+.badge-tx { background: rgba(245, 158, 11, 0.16); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.38); }
+
+.tx-mode-card {
+  border-color: rgba(245, 158, 11, 0.24);
+}
 
 /* Entity Chips & Inspector */
 .entity-chips {
@@ -557,6 +562,7 @@ html, body {
 .mode-btn.mode-wide { grid-column: span 2; }
 .mode-btn:hover { background: rgba(30, 41, 59, 0.9); border-color: rgba(148, 163, 184, 0.35); }
 .mode-btn.active { background: rgba(56, 189, 248, 0.17); border-color: var(--accent-ris); }
+.mode-btn.tx-mode-btn.active { background: rgba(245, 158, 11, 0.18); border-color: var(--accent-tx); }
 
 .mode-title { font-size: 11px; font-weight: 700; color: #f8fafc; }
 .mode-desc { font-size: 9.5px; color: var(--text-secondary); }

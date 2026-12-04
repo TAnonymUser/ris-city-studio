@@ -16,6 +16,7 @@ import {
 import {
   ELEMENT_PRESETS,
   evaluateSystem,
+  computeTxPolarPattern,
   computeRisPolarPattern,
   computeHeatmapGrid,
   evaluatePointDbm
@@ -28,7 +29,10 @@ import {
   updateTrafficLights,
   cycleTrafficLightsNow,
   assignCarToLane,
-  stepCarTraffic
+  stepCarTraffic,
+  checkPersonCollision,
+  chooseClearPersonHeading,
+  stepPersonWalking
 } from './traffic.js';
 import {
   WEATHER_PRESETS,
@@ -101,6 +105,12 @@ const cntRoad = document.getElementById('cntRoad');
 const cntInt = document.getElementById('cntInt');
 const cntTree = document.getElementById('cntTree');
 
+const txModeGrid = document.getElementById('txModeGrid');
+const txStatusBadge = document.getElementById('txStatusBadge');
+const txSectorControlGroup = document.getElementById('txSectorControlGroup');
+const txSectorSlider = document.getElementById('txSectorSlider');
+const txSectorVal = document.getElementById('txSectorVal');
+
 const risModeGrid = document.getElementById('risModeGrid');
 const risStatusBadge = document.getElementById('risStatusBadge');
 const splitControlGroup = document.getElementById('splitControlGroup');
@@ -141,6 +151,7 @@ const barChartCanvas = document.getElementById('barChart');
 let world = getScenario('downtown');
 
 const params = {
+  txMode: 'omni',
   risMode: 'dual',
   splitRatio: 0.5,
   autoMaxMinFair: true,
@@ -216,6 +227,9 @@ function pointHitsGroundObstacle(x, y, pad = 1.0) {
   if (pointHitsBuilding(x, y, pad)) return true;
   for (const tr of world.trees) {
     if (Math.hypot(x - tr.x, y - tr.y) <= 0.85 + pad) return true;
+  }
+  for (const l of world.lamps || []) {
+    if (Math.hypot(x - l.x, y - l.y) <= 0.45 + pad) return true;
   }
   return false;
 }
@@ -818,6 +832,8 @@ function rebuildEntityChipsAndInspector() {
     document.getElementById('inspDelete').addEventListener('click', () => deleteEntity(sel));
   } else if (sel.kind === 'tx') {
     selectedBadgeEl.textContent = 'BASE STATION';
+    let txDeg = Math.round((((sel.angle != null ? sel.angle : 0.73) * 180) / Math.PI) % 360);
+    if (txDeg < 0) txDeg += 360;
     entityInspectorEl.innerHTML = `
       <div class="slider-group">
         <div class="slider-label">
@@ -825,6 +841,13 @@ function rebuildEntityChipsAndInspector() {
           <span class="mono" id="inspTxZVal">${sel.z.toFixed(0)} m</span>
         </div>
         <input type="range" id="inspTxZ" min="8" max="38" step="1" value="${sel.z}" />
+      </div>
+      <div class="slider-group">
+        <div class="slider-label">
+          <span>Sector Azimuth</span>
+          <span class="mono" id="inspTxAngVal">${txDeg}°</span>
+        </div>
+        <input type="range" id="inspTxAng" min="0" max="360" step="2" value="${txDeg}" />
       </div>
       <div class="slider-group">
         <div class="slider-label">
@@ -844,6 +867,13 @@ function rebuildEntityChipsAndInspector() {
     document.getElementById('inspTxZ').addEventListener('input', (e) => {
       sel.z = Number(e.target.value);
       document.getElementById('inspTxZVal').textContent = `${sel.z.toFixed(0)} m`;
+      heatmapDirty = true;
+    });
+    document.getElementById('inspTxAng').addEventListener('input', (e) => {
+      const d = Number(e.target.value);
+      sel.angle = (d * Math.PI) / 180;
+      document.getElementById('inspTxAngVal').textContent = `${d}°`;
+      if (txSectorSlider) { txSectorSlider.value = d; txSectorVal.textContent = `${d}°`; }
       heatmapDirty = true;
     });
     document.getElementById('inspTxOff').addEventListener('input', (e) => {
@@ -1060,9 +1090,32 @@ function updateSplitControlVisibility() {
   splitSlider.style.opacity = splitSlider.disabled ? '0.45' : '1';
 }
 
+function setTxMode(mode) {
+  params.txMode = mode;
+  if (txModeGrid) {
+    txModeGrid.querySelectorAll('.tx-mode-btn').forEach((b) => b.classList.toggle('active', b.dataset.txmode === mode));
+  }
+  if (txStatusBadge) {
+    const badgeLabels = {
+      omni: 'OMNI 360°',
+      sector: 'SECTOR 120°',
+      beam_ris: 'BEAM → RIS',
+      beam_rx: 'MRT → RX',
+      dual_beam: 'DUAL BEAM',
+      tx_off: 'OFF'
+    };
+    txStatusBadge.textContent = badgeLabels[mode] || 'ACTIVE';
+    txStatusBadge.classList.toggle('off', mode === 'tx_off');
+  }
+  if (txSectorControlGroup) {
+    txSectorControlGroup.style.display = mode === 'sector' ? 'flex' : 'none';
+  }
+  heatmapDirty = true;
+}
+
 function setRisMode(mode) {
   params.risMode = mode;
-  document.querySelectorAll('.mode-btn').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
+  risModeGrid.querySelectorAll('.mode-btn').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
   risStatusBadge.textContent = mode === 'off' ? 'OFF' : 'ACTIVE';
   risStatusBadge.classList.toggle('off', mode === 'off');
   updateSplitControlVisibility();
@@ -1270,6 +1323,31 @@ camToolbar3D.addEventListener('click', (e) => {
     updateHintAndBanner();
   }
 });
+
+if (txModeGrid) {
+  txModeGrid.addEventListener('click', (e) => {
+    const btn = e.target.closest('.tx-mode-btn');
+    if (btn) setTxMode(btn.dataset.txmode);
+  });
+}
+
+if (txSectorSlider) {
+  txSectorSlider.addEventListener('input', (e) => {
+    const deg = Number(e.target.value);
+    const rad = (deg * Math.PI) / 180;
+    txSectorVal.textContent = `${deg}°`;
+    const sel = getSelectedEntity();
+    if (sel && sel.kind === 'tx') {
+      sel.angle = rad;
+      const sl = document.getElementById('inspTxAng');
+      const lb = document.getElementById('inspTxAngVal');
+      if (sl) { sl.value = deg; lb.textContent = `${deg}°`; }
+    } else {
+      for (const tx of world.transmitters) tx.angle = rad;
+    }
+    heatmapDirty = true;
+  });
+}
 
 risModeGrid.addEventListener('click', (e) => {
   const btn = e.target.closest('.mode-btn');
@@ -1802,6 +1880,26 @@ function stepMovement(dt) {
             sel.currentSpeed = 0;
             sel.braking = true;
           }
+        } else if (sel.rxType === 'person') {
+          const walkSpd = Math.max(2.2, sel.speed || 2.5);
+          const nx = sel.x + wxDir * walkSpd * dt;
+          const ny = sel.y + wyDir * walkSpd * dt;
+          const pHit = checkPersonCollision(nx, ny, world);
+          if (!pHit) {
+            sel.x = nx;
+            sel.y = ny;
+            sel.heading = Math.atan2(wyDir, wxDir);
+            sel.currentSpeed = walkSpd;
+            sel.pauseTimer = 0;
+            movedAny = true;
+          } else {
+            // Person hit a Tree, Lamppost, or Building -> stop and change direction!
+            sel.currentSpeed = 0;
+            sel.pauseTimer = 0.45;
+            sel.lastObstacleHit = pHit.kind;
+            sel.turnNoticeTimer = 1.6;
+            sel.heading = chooseClearPersonHeading(sel, pHit, world);
+          }
         } else {
           const nx = Math.max(2, Math.min(WORLD_W - 2, sel.x + wxDir * spd * dt));
           const ny = Math.max(2, Math.min(WORLD_H - 2, sel.y + wyDir * spd * dt));
@@ -1834,6 +1932,15 @@ function stepMovement(dt) {
       (uiState.drag3D && uiState.drag3D.entity === rx);
     if (isDragged) continue;
 
+    if (rx.rxType === 'person') {
+      if (rx.waypoint || (params.trafficEnabled && rx.autoMove)) {
+        if (stepPersonWalking(rx, world, dt)) movedAny = true;
+      } else if (!params.trafficEnabled) {
+        rx.currentSpeed = 0;
+      }
+      continue;
+    }
+
     if (rx.waypoint) {
       const dx = rx.waypoint.x - rx.x;
       const dy = rx.waypoint.y - rx.y;
@@ -1863,33 +1970,6 @@ function stepMovement(dt) {
     } else if (rx.rxType === 'car' && params.trafficEnabled && rx.autoMove) {
       // Full Right-Hand Traffic Rules, Traffic Light Stops, Smooth Turns & Safe Following!
       if (stepCarTraffic(rx, world, dt)) movedAny = true;
-    } else if (rx.rxType === 'person' && params.trafficEnabled && rx.autoMove && rx.route && rx.route.length >= 2 && rx.speed > 0.05) {
-      const pts = rx.route;
-      let totalLen = 0;
-      const segs = [];
-      for (let i = 0; i < pts.length; i++) {
-        const p0 = pts[i], p1 = pts[(i + 1) % pts.length];
-        const l = Math.hypot(p1.x - p0.x, p1.y - p0.y);
-        segs.push(l);
-        totalLen += l;
-      }
-      if (totalLen > 0.5) {
-        rx.routeProgress = (rx.routeProgress + rx.speed * dt) % totalLen;
-        let rem = rx.routeProgress;
-        for (let i = 0; i < pts.length; i++) {
-          if (rem <= segs[i]) {
-            const p0 = pts[i], p1 = pts[(i + 1) % pts.length];
-            const f = segs[i] > 0 ? rem / segs[i] : 0;
-            rx.heading = Math.atan2(p1.y - p0.y, p1.x - p0.x);
-            rx.x = p0.x + (p1.x - p0.x) * f;
-            rx.y = p0.y + (p1.y - p0.y) * f;
-            rx.currentSpeed = rx.speed;
-            movedAny = true;
-            break;
-          }
-          rem -= segs[i];
-        }
-      }
     } else if (!params.trafficEnabled) {
       rx.currentSpeed = 0;
       rx.braking = false;
@@ -2000,14 +2080,23 @@ function tick(now) {
 
   lastTelemetry = evaluateSystem(world, params, uiState.selectedId);
 
-  // Compute polar radiation patterns for all active RIS panels
+  // Compute polar radiation patterns for all active TX towers & RIS panels
   lastPolarPatterns = [];
-  if (params.showBeamPattern && params.risMode !== 'off') {
-    for (const ris of lastTelemetry.rises) {
-      const cfg = lastTelemetry.risConfigs.get(ris.id);
-      if (!cfg) continue;
-      const samples = computeRisPolarPattern(ris, cfg.primaryTx, params, cfg.theta, 120);
-      if (samples) lastPolarPatterns.push({ ris, samples });
+  if (params.showBeamPattern) {
+    if (params.txMode && params.txMode !== 'tx_off' && params.txMode !== 'omni' && lastTelemetry.txConfigs) {
+      for (const tx of lastTelemetry.transmitters) {
+        const tCfg = lastTelemetry.txConfigs.get(tx.id);
+        const txSamples = computeTxPolarPattern(tx, tCfg, 120);
+        if (txSamples) lastPolarPatterns.push({ ris: tx, samples: txSamples, isTx: true });
+      }
+    }
+    if (params.risMode !== 'off' && params.txMode !== 'tx_off') {
+      for (const ris of lastTelemetry.rises) {
+        const cfg = lastTelemetry.risConfigs.get(ris.id);
+        if (!cfg) continue;
+        const samples = computeRisPolarPattern(ris, cfg.primaryTx, params, cfg.theta, 120);
+        if (samples) lastPolarPatterns.push({ ris, samples, isTx: false });
+      }
     }
   }
 
