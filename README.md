@@ -67,16 +67,18 @@ It models multi-transmitter, multi-RIS, and aerial drone (**UAV**) links serving
 
 ```text
 ris-city-studio/
-├── index.html          # Main dashboard UI & viewport layout
+├── index.html          # Main dashboard UI, Custom Map Builder, TX & RIS mode controls
 ├── style.css           # Dark RF-studio styling
+├── assets/
+│   └── preview.jpg     # Simulation preview banner
 └── src/
-    ├── main.js         # App state, animation loop, keyboard/mouse controls
-    ├── physics.js      # 3D blockage, multipath fading, multi-RIS optimization & heatmap
-    ├── scenarios.js    # Urban districts, road layouts, parks, trees & random city generator
-    ├── traffic.js      # Right-hand lane graph, smooth intersection turns & 4-way traffic lights
-    ├── weather.js      # Wind turbulence, UAV aerodynamics, weather particles & RF rain/snow fade
-    ├── renderer3d.js   # Zero-dependency WebGL 3D renderer & FPV Drone POV HUD
-    ├── renderer2d.js   # Synchronized 2D top-down urban map & editor
+    ├── main.js         # App state, 2D/3D map builder tools, keyboard/mouse controls
+    ├── physics.js      # TX beamforming, 3D blockage, multipath fading, multi-RIS optimization & heatmap
+    ├── scenarios.js    # Preset urban districts, blank map builder, custom road helpers & random city
+    ├── traffic.js      # Dynamic intersection graph, 4-way traffic lights, right-hand lanes & pedestrian obstacle avoidance
+    ├── weather.js      # Wind turbulence, 3D UAV aerodynamics, building/tree collision halting & RF rain/snow fade
+    ├── renderer3d.js   # Zero-dependency WebGL 3D renderer, Car Driver POV HUD & Drone FPV HUD
+    ├── renderer2d.js   # Synchronized 2D top-down urban map & custom city editor
     └── charts.js       # Phase profile strip, live fading waveform & throughput bar charts
 ```
 
@@ -84,27 +86,19 @@ ris-city-studio/
 
 ## How to Run the Simulation
 
-Because the app uses native browser ES modules with **zero build tools or external dependencies**, you just serve the folder with any lightweight static HTTP server.
+Because the simulator uses native browser ES modules with **zero build tools or external dependencies**, you can either launch it directly online or serve the folder locally.
 
-### Option 1: Run Locally from GitHub (Clone & Serve)
+### Option 1: Launch Live in Your Browser (GitHub Pages)
+Open the live hosted simulation directly:
+👉 **https://tanonymuser.github.io/ris-city-studio/**
+
+### Option 2: Run Locally from GitHub (Clone & Serve)
 ```bash
 git clone https://github.com/TAnonymUser/ris-city-studio.git
 cd ris-city-studio
 python3 -m http.server 8000
 ```
 Then open **http://127.0.0.1:8000/** in Chrome, Safari, Firefox, or Edge.
-
-### Option 2: Run Live Online (While Keeping This Repo Private)
-- **Netlify / Vercel / Cloudflare Pages (Free with Private Repos)**:
-  1. Sign in to [Netlify](https://app.netlify.com/), [Vercel](https://vercel.com/), or [Cloudflare Pages](https://pages.cloudflare.com/) with your GitHub account.
-  2. Click **Add new project / Import from GitHub** and select your private `ris-city-studio` repo.
-  3. Leave **Build command** blank and set **Publish directory** to `.` (root), then click **Deploy**.
-  4. Your GitHub source repo remains **Private**, while you get a live `https://...` URL you can open from any browser or link in PowerPoint.
-- **GitHub Pages** *(requires GitHub Pro/Team for private repos, or a public repo on Free tier)*:
-  1. Go to **Settings → Pages** in your GitHub repository.
-  2. Under **Build and deployment → Source**, select **Deploy from a branch**.
-  3. Choose branch **`main`** and folder **`/ (root)`**, then click **Save**.
-  4. Wait ~1 minute and open `https://tanonymuser.github.io/ris-city-studio/`.
 
 ---
 
@@ -113,6 +107,6 @@ Then open **http://127.0.0.1:8000/** in Chrome, Safari, Firefox, or Edge.
 | Action | 3D View | Car POV (`🚗 Car POV`) | Drone POV (`✈ Drone POV`) | 2D Map |
 | :--- | :--- | :--- | :--- | :--- |
 | **Camera / Look** | Left-drag orbit • Shift/Right-drag pan • Scroll zoom | Drag to look around cabin • Scroll to zoom | Drag to pan/tilt gimbal • Scroll to zoom lens | — |
+| **Custom Map Builder** | `📐 Blank Map` • Drag `🛣 Road` & `🏢 Building` • Click `🌳 Tree` • Click `🗑 Erase` | — | — | `📐 Blank Map` • Drag `🛣 Road` & `🏢 Building` • Click `🌳 Tree` • `🗑 Erase` / Right-click |
 | **Move Selected Car / Person** | `W A S D` / Arrows • D-Pad • Drag • `Alt+Click` target | `W`/`S` drive/reverse • `A`/`D` steer (or Auto-Drive) | `W A S D` / Arrows (when selected) | `W A S D` / Arrows • Drag • `Alt+Click` target |
-| **Fly Selected UAV** | `W A S D` / Arrows • `Q`/`E` altitude • Drag | — | `W A S D` (camera-aligned) • `Q`/`E` altitude | `W A S D` / Arrows • Drag |
-| **Edit City** | Click `+ 🌳` to plant trees | — | — | Drag buildings • `+ 🏢` draw • Right-click delete |
+| **Fly Selected UAV** | `W A S D` / Arrows • `Q`/`E` altitude (`2–46m`) • Drag | — | `W A S D` (camera-aligned) • `Q`/`E` altitude | `W A S D` / Arrows • Drag |
