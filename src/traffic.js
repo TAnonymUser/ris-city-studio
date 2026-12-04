@@ -1,5 +1,5 @@
 // Right-Hand Traffic Rules, Directed Lane Graph & 4-Way Traffic Light Controller
-import { WORLD_W, WORLD_H, getRoadBounds, roadsCross, nextId } from './scenarios.js';
+import { WORLD_W, WORLD_H, getRoadBounds, roadsCross, nextId } from './scenarios.js?v=4';
 
 export const LANE_OFFSET = 2.6; // meters from road centerline (right-hand traffic)
 const CYCLE_DURATION = 18.0;    // total signal cycle seconds

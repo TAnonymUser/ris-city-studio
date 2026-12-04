@@ -12,7 +12,7 @@ import {
   makeRis,
   makeUav,
   makeReceiver
-} from './scenarios.js';
+} from './scenarios.js?v=4';
 import {
   ELEMENT_PRESETS,
   evaluateSystem,
@@ -20,10 +20,10 @@ import {
   computeRisPolarPattern,
   computeHeatmapGrid,
   evaluatePointDbm
-} from './physics.js';
-import { SimRenderer2D } from './renderer2d.js';
-import { SimRenderer3D } from './renderer3d.js';
-import { drawPhaseStrip, drawFadingChart, drawThroughputBars } from './charts.js';
+} from './physics.js?v=4';
+import { SimRenderer2D } from './renderer2d.js?v=4';
+import { SimRenderer3D } from './renderer3d.js?v=4';
+import { drawPhaseStrip, drawFadingChart, drawThroughputBars } from './charts.js?v=4';
 import {
   buildTrafficNetwork,
   updateTrafficLights,
@@ -33,7 +33,7 @@ import {
   checkPersonCollision,
   chooseClearPersonHeading,
   stepPersonWalking
-} from './traffic.js';
+} from './traffic.js?v=4';
 import {
   WEATHER_PRESETS,
   createWeatherState,
@@ -42,7 +42,7 @@ import {
   sweepUavMove,
   stepUavAerodynamics,
   WeatherParticles
-} from './weather.js';
+} from './weather.js?v=4';
 
 // --- DOM Elements ---
 const simCanvas = document.getElementById('simCanvas');
