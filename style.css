@@ -171,11 +171,23 @@ html, body {
 .btn-deploy:hover { border-color: rgba(56, 189, 248, 0.4); }
 .btn-deploy.btn-uav { color: #ddd6fe; }
 .btn-deploy.btn-rx { color: #a7f3d0; }
+.btn-deploy.btn-road { color: #fde68a; }
+
+.btn-builder-launch {
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.20), rgba(16, 185, 129, 0.18));
+  border-color: rgba(56, 189, 248, 0.48);
+  color: #e0f2fe;
+}
+.btn-builder-launch:hover {
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.34), rgba(16, 185, 129, 0.28));
+  border-color: rgba(56, 189, 248, 0.72);
+}
 
 .btn.active-tool {
-  background: rgba(56, 189, 248, 0.22);
+  background: rgba(56, 189, 248, 0.25);
   border-color: var(--accent-ris);
-  color: #e0f2fe;
+  color: #ffffff;
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.28);
 }
 
 .btn-accent {
@@ -240,6 +252,78 @@ html, body {
 .inspector-card {
   border-color: rgba(56, 189, 248, 0.25);
   background: linear-gradient(155deg, rgba(17, 27, 48, 0.98), rgba(14, 24, 46, 0.98));
+}
+
+.builder-card {
+  border-color: rgba(52, 211, 153, 0.28);
+  background: linear-gradient(155deg, rgba(14, 28, 44, 0.98), rgba(13, 22, 38, 0.98));
+}
+.builder-card.active-builder {
+  border-color: rgba(56, 189, 248, 0.55);
+  box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.18);
+}
+.badge-builder {
+  background: rgba(52, 211, 153, 0.16);
+  color: #6ee7b7;
+  border-color: rgba(52, 211, 153, 0.35);
+}
+
+.builder-tools-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+
+.builder-tool-btn {
+  padding: 6px 3px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: rgba(8, 13, 25, 0.78);
+  color: #cbd5e1;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.13s ease;
+  text-align: center;
+  white-space: nowrap;
+}
+.builder-tool-btn:hover {
+  color: #ffffff;
+  border-color: rgba(56, 189, 248, 0.45);
+}
+.builder-tool-btn.active {
+  background: rgba(52, 211, 153, 0.24);
+  border-color: rgba(52, 211, 153, 0.72);
+  color: #ecfdf5;
+}
+.builder-tool-btn.builder-erase-btn.active {
+  background: rgba(248, 113, 113, 0.24);
+  border-color: rgba(248, 113, 113, 0.72);
+  color: #fef2f2;
+}
+
+.builder-opts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(8, 13, 25, 0.52);
+  border: 1px solid rgba(148, 163, 184, 0.12);
+}
+
+.builder-actions-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.builder-stats {
+  font-size: 9.8px;
+  color: var(--text-secondary);
+  padding-top: 3px;
+  border-top: 1px dashed rgba(148, 163, 184, 0.15);
+  text-align: center;
 }
 
 .weather-card {
@@ -579,7 +663,8 @@ input[type="range"]::-webkit-slider-thumb {
 #simCanvas, #simCanvas3D { width: 100%; height: 100%; display: block; cursor: grab; }
 #hudCanvas3D { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 #simCanvas.dragging, #simCanvas3D.dragging { cursor: grabbing; }
-#simCanvas.adding-building, #simCanvas.placing-item, #simCanvas3D.placing-item { cursor: crosshair; }
+#simCanvas.adding-building, #simCanvas3D.adding-building, #simCanvas.placing-item, #simCanvas3D.placing-item { cursor: crosshair; }
+#simCanvas.erasing-item, #simCanvas3D.erasing-item { cursor: pointer; }
 
 /* 3D Camera Controls */
 .cam-toolbar {

@@ -112,19 +112,75 @@ export function makeReceiver(type, x, y, label, colorIdx = 0, route = null, head
   };
 }
 
-function generateStreetlamps(roads) {
+export function getRoadBounds(r) {
+  const maxSpan = r.orient === 'h' ? WORLD_W : WORLD_H;
+  const start = r.start != null ? r.start : 0;
+  const end = r.end != null ? r.end : maxSpan;
+  return { start: Math.min(start, end), end: Math.max(start, end) };
+}
+
+export function roadsCross(hr, vr) {
+  if (!hr || !vr || hr.orient !== 'h' || vr.orient !== 'v') return false;
+  const hb = getRoadBounds(hr);
+  const vb = getRoadBounds(vr);
+  const padX = (vr.width || 10) * 0.5 + 1.0;
+  const padY = (hr.width || 10) * 0.5 + 1.0;
+  return (
+    vr.pos >= hb.start - padX &&
+    vr.pos <= hb.end + padX &&
+    hr.pos >= vb.start - padY &&
+    hr.pos <= vb.end + padY
+  );
+}
+
+export function makeRoad(orient, pos, start = null, end = null, width = 10, isCustom = true) {
+  const maxSpan = orient === 'h' ? WORLD_W : WORLD_H;
+  const maxPos = orient === 'h' ? WORLD_H : WORLD_W;
+  const s0 = start != null ? Math.max(0, Math.min(maxSpan, start)) : 0;
+  const e0 = end != null ? Math.max(0, Math.min(maxSpan, end)) : maxSpan;
+  return {
+    id: nextId('road'),
+    orient,
+    pos: Math.max(7, Math.min(maxPos - 7, pos)),
+    start: Math.min(s0, e0),
+    end: Math.max(s0, e0),
+    width,
+    lanes: 2,
+    isCustom
+  };
+}
+
+export function generateStreetlamps(roads) {
   const lamps = [];
-  for (const r of roads) {
-    if (r.orient === 'h') {
-      const yTop = r.pos - r.width * 0.5 - 1.3;
-      const yBot = r.pos + r.width * 0.5 + 1.3;
-      for (let x = 14; x <= WORLD_W - 14; x += 26) {
-        // Skip intersection interiors
-        const nearV = roads.some((vr) => vr.orient === 'v' && Math.abs(x - vr.pos) < vr.width * 0.5 + 4);
-        if (nearV) continue;
-        if (yTop > 2) lamps.push({ x, y: yTop, dir: 1 });
-        if (yBot < WORLD_H - 2) lamps.push({ x: x + 13 <= WORLD_W - 10 ? x + 13 : x, y: yBot, dir: -1 });
-      }
+  const hRoads = (roads || []).filter((r) => r.orient === 'h');
+  const vRoads = (roads || []).filter((r) => r.orient === 'v');
+
+  for (const r of hRoads) {
+    const { start, end } = getRoadBounds(r);
+    const yTop = r.pos - r.width * 0.5 - 1.3;
+    const yBot = r.pos + r.width * 0.5 + 1.3;
+    for (let x = Math.max(8, start + 6); x <= Math.min(WORLD_W - 8, end - 6); x += 26) {
+      const nearV = vRoads.some((vr) => roadsCross(r, vr) && Math.abs(x - vr.pos) < vr.width * 0.5 + 4.5);
+      if (nearV) continue;
+      if (yTop > 2) lamps.push({ x, y: yTop, dir: 1, axis: 'z' });
+      const x2 = x + 13 <= Math.min(WORLD_W - 6, end - 4) ? x + 13 : x;
+      const nearV2 = vRoads.some((vr) => roadsCross(r, vr) && Math.abs(x2 - vr.pos) < vr.width * 0.5 + 4.5);
+      if (!nearV2 && yBot < WORLD_H - 2) lamps.push({ x: x2, y: yBot, dir: -1, axis: 'z' });
+    }
+  }
+
+  for (const r of vRoads) {
+    if (!r.isCustom) continue;
+    const { start, end } = getRoadBounds(r);
+    const xLeft = r.pos - r.width * 0.5 - 1.3;
+    const xRight = r.pos + r.width * 0.5 + 1.3;
+    for (let y = Math.max(8, start + 6); y <= Math.min(WORLD_H - 8, end - 6); y += 26) {
+      const nearH = hRoads.some((hr) => roadsCross(hr, r) && Math.abs(y - hr.pos) < hr.width * 0.5 + 4.5);
+      if (nearH) continue;
+      if (xLeft > 2) lamps.push({ x: xLeft, y, dir: 1, axis: 'x' });
+      const y2 = y + 13 <= Math.min(WORLD_H - 6, end - 4) ? y + 13 : y;
+      const nearH2 = hRoads.some((hr) => roadsCross(hr, r) && Math.abs(y2 - hr.pos) < hr.width * 0.5 + 4.5);
+      if (!nearH2 && xRight < WORLD_W - 2) lamps.push({ x: xRight, y: y2, dir: -1, axis: 'x' });
     }
   }
   return lamps;
@@ -137,17 +193,40 @@ function pointInAnyRect(x, y, rects, pad = 0) {
   return false;
 }
 
-function pointOnRoad(x, y, roads, pad = 2.0) {
-  for (const r of roads) {
+export function pointOnRoad(x, y, roads, pad = 2.0) {
+  for (const r of roads || []) {
     const hw = r.width * 0.5 + pad;
-    if (r.orient === 'h' && Math.abs(y - r.pos) <= hw) return true;
-    if (r.orient === 'v' && Math.abs(x - r.pos) <= hw) return true;
+    const { start, end } = getRoadBounds(r);
+    if (r.orient === 'h' && Math.abs(y - r.pos) <= hw && x >= start - pad && x <= end + pad) return true;
+    if (r.orient === 'v' && Math.abs(x - r.pos) <= hw && y >= start - pad && y <= end + pad) return true;
   }
   return false;
 }
 
 export function getScenario(key) {
   uidCounter = 1;
+
+  if (key === 'blank') {
+    return {
+      name: 'Blank Map (Custom City Builder)',
+      isBlankMap: true,
+      mapRevision: 1,
+      roads: [],
+      parks: [],
+      buildings: [],
+      trees: [],
+      lamps: [],
+      transmitters: [makeTx(10, 10, 'Tx 1 (gNB)', 18)],
+      rises: [makeRis(130, 10, 135, 'RIS 1', 14)],
+      uavs: [],
+      receivers: [
+        makeReceiver('car', 24, 48, 'Car 1', 0, null, 0),
+        makeReceiver('person', 18, 62, 'Person 1', 1, [
+          { x: 14, y: 58 }, { x: 28, y: 58 }, { x: 28, y: 70 }, { x: 14, y: 70 }
+        ], 0)
+      ]
+    };
+  }
 
   // Common clean multi-avenue city grid for Downtown & Highway
   if (key === 'highway') {

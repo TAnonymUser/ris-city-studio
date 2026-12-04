@@ -34,10 +34,11 @@ It models multi-transmitter, multi-RIS, and aerial drone (**UAV**) links serving
   - **Tree foliage attenuation** (stronger at 28 GHz mmWave and in wet/snowy weather)
   - Real-time **RF Signal Coverage Heatmap**, animated volumetric 3D beams, and interactive hover RF probe
 
-### 2. Realistic 3D Smart-City Map & Traffic Rules
-- 4 built-in city districts (*Smart-City Downtown*, *Highway Canyon + UAV*, *Central Park & Foliage*, *Dense Midtown 2-RIS*) plus a **Random City** generator.
-- Multi-lane asphalt roads, yellow dashed centerlines, sidewalks, zebra crosswalks, white stop bars, green parks, streetlights, and 3D deciduous/pine trees.
-- **Right-Hand Traffic Rules**: Opposing lanes move in opposite directions, perform smooth curved turns at intersections, maintain safe car-following distance, and yield to pedestrians.
+### 2. Realistic 3D Smart-City Map, Custom Map Builder & Traffic Rules
+- 4 built-in city districts (*Smart-City Downtown*, *Highway Canyon + UAV*, *Central Park & Foliage*, *Dense Midtown 2-RIS*), a **Random City** generator, plus a **📐 Blank Map (Custom City Builder)** mode.
+- **Custom Map Builder (3D & 2D)**: Start from empty `140m × 92m` map boundaries (or customize any city) by drawing **Roads (`🛣 Road`)**, constructing **Buildings (`🏢 Building`)** with selectable materials & heights (`10–40m`), planting **Trees (`🌳 Tree`)**, or erasing items (`🗑 Erase`).
+- **Automatic Intersections, Crosswalks & Traffic Lights**: Whenever two user-drawn roads cross, the simulator automatically installs a **4-way intersection** complete with **4 zebra crosswalks**, **white stop bars**, **cantilevered 3D/2D traffic lights**, streetlamps, and connected right-hand vehicle lanes.
+- **Right-Hand Traffic Rules**: Opposing lanes move in opposite directions, perform smooth curved turns at intersections (and U-turns at road ends), maintain safe car-following distance, and yield to pedestrians.
 - **Working 4-Way Traffic Lights**: Staggered Green → Yellow → All-Red → Red signals at every intersection with glowing brake lights on stopping cars and an interactive **Switch Lights** button.
 - **Interactive Receiver Control**: Select any **Car** or **Pedestrian** to drive/walk manually (`WASD` / Arrow Keys or D-Pad), set click-to-move destinations (`Alt + Click`), drag directly in 3D/2D, or adjust speed.
 

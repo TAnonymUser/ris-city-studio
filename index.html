@@ -43,19 +43,26 @@
             <option value="highway">Highway Canyon + UAV</option>
             <option value="park">Central Park &amp; Foliage</option>
             <option value="midtown">Dense Midtown (2 RIS)</option>
+            <option value="blank">📐 Blank Map (Custom Builder)</option>
           </select>
         </div>
 
+        <button id="btnBlankMap" class="btn btn-builder-launch" title="Start with empty map boundaries and build your own roads, intersections, buildings &amp; trees">
+          📐 Blank Map
+        </button>
+
         <button id="btnRandomCity" class="btn btn-icon" title="Generate a new random smart city">🎲</button>
 
-        <div class="deploy-group" title="Deploy new entities into the city">
+        <div class="deploy-group" title="Deploy wireless nodes &amp; map infrastructure">
           <button class="btn btn-deploy" data-add="tx" title="Add Base Station Transmitter">+ Tx</button>
           <button class="btn btn-deploy" data-add="ris" title="Add Ground/Facade RIS Panel">+ RIS</button>
           <button class="btn btn-deploy btn-uav" data-add="uav" title="Add Flying Drone / UAV (Aerial RIS or BS)">+ UAV</button>
           <button class="btn btn-deploy btn-rx" data-add="car" title="Add Car Receiver">+ 🚗</button>
           <button class="btn btn-deploy btn-rx" data-add="person" title="Add Pedestrian Receiver">+ 🚶</button>
-          <button class="btn btn-deploy" data-add="tree" title="Add Tree (click map to plant)">+ 🌳</button>
-          <button class="btn btn-deploy" id="btnAddBuilding" title="Draw new building on 2D map">+ 🏢</button>
+          <button class="btn btn-deploy btn-road" id="btnAddRoad" title="Draw Road (auto-installs crosswalks &amp; traffic lights at every intersection)">+ 🛣</button>
+          <button class="btn btn-deploy" id="btnAddBuilding" title="Draw Building (drag on 3D or 2D map)">+ 🏢</button>
+          <button class="btn btn-deploy" data-add="tree" title="Plant Tree (click on 3D or 2D map)">+ 🌳</button>
+          <button class="btn btn-deploy" id="btnEraseMap" title="Erase Road, Building, or Tree">🗑</button>
         </div>
 
         <button id="btnCycleLights" class="btn btn-secondary" title="Immediately switch all intersection traffic lights (EW ↔ NS)">
@@ -72,6 +79,70 @@
     <main class="workspace">
       <!-- Left Sidebar -->
       <aside class="panel panel-left">
+        <!-- Custom Map Builder Studio -->
+        <section class="card builder-card" id="mapBuilderCard">
+          <div class="card-header">
+            <h2>Custom Map Builder</h2>
+            <span class="badge badge-builder" id="builderModeBadge">READY</span>
+          </div>
+
+          <div class="builder-tools-grid">
+            <button class="builder-tool-btn" data-tool="addRoad" title="Drag on 3D or 2D map to build roads (intersections auto-add traffic lights &amp; crosswalks)">🛣 Road</button>
+            <button class="builder-tool-btn" data-tool="addBuilding" title="Drag on 3D or 2D map to construct buildings">🏢 Building</button>
+            <button class="builder-tool-btn" data-tool="addTree" title="Click on 3D or 2D map to plant trees">🌳 Tree</button>
+            <button class="builder-tool-btn builder-erase-btn" data-tool="erase" title="Click any road, building, or tree to delete it">🗑 Erase</button>
+          </div>
+
+          <!-- Contextual Options for Road / Building / Tree -->
+          <div class="builder-opts" id="builderRoadOpts" style="display:none;">
+            <div class="inspector-row">
+              <select id="roadWidthSelect" class="full-select" style="flex:1;">
+                <option value="10" selected>2-Lane City Street (10m)</option>
+                <option value="13">Wide Boulevard (13m)</option>
+              </select>
+            </div>
+            <label class="checkbox-row compact">
+              <input type="checkbox" id="chkRoadFullSpan" />
+              <span>Span Full Map Boundary-to-Boundary</span>
+            </label>
+          </div>
+
+          <div class="builder-opts" id="builderBldgOpts" style="display:none;">
+            <div class="inspector-row">
+              <select id="bldgMatSelect" class="full-select" style="flex:1;">
+                <option value="concrete" selected>Concrete (22 dB loss)</option>
+                <option value="steel">Reinforced Steel (28 dB loss)</option>
+                <option value="glass">Glass Tower (15 dB loss)</option>
+                <option value="brick">Brick Facade (18 dB loss)</option>
+              </select>
+            </div>
+            <div class="slider-group">
+              <div class="slider-label">
+                <span>Building Height</span>
+                <span class="mono" id="bldgHeightVal">22 m</span>
+              </div>
+              <input type="range" id="bldgHeightSlider" min="10" max="40" step="2" value="22" />
+            </div>
+          </div>
+
+          <div class="builder-opts" id="builderTreeOpts" style="display:none;">
+            <select id="treeKindSelect" class="full-select">
+              <option value="auto" selected>Auto Mix (Deciduous &amp; Pine)</option>
+              <option value="deciduous">Broadleaf Deciduous Canopy</option>
+              <option value="pine">Tall Conifer Pine</option>
+            </select>
+          </div>
+
+          <div class="builder-actions-row">
+            <button class="btn" id="btnStartBlankInside" style="flex:1;justify-content:center;" title="Reset to empty 140m × 92m map boundaries">📐 Blank Plot</button>
+            <button class="btn-danger-sm" id="btnClearMapAll" title="Remove all roads, buildings &amp; trees from current map">🧹 Clear All</button>
+          </div>
+
+          <div class="builder-stats mono" id="builderStatsLine">
+            4 Roads • 4 🚦 Intersections • 16 Bldgs
+          </div>
+        </section>
+
         <!-- Entity Selector & Movement Inspector -->
         <section class="card inspector-card">
           <div class="card-header">
@@ -293,6 +364,7 @@
             <span class="legend-item"><i class="dot dot-ris"></i> RIS (<span id="cntRis">1</span>)</span>
             <span class="legend-item"><i class="dot dot-uav"></i> UAV (<span id="cntUav">1</span>)</span>
             <span class="legend-item"><i class="dot dot-rx"></i> Cars &amp; People (<span id="cntRx">2</span>)</span>
+            <span class="legend-item">🛣 Roads (<span id="cntRoad">4</span>) • 🚦 (<span id="cntInt">4</span>)</span>
             <span class="legend-item"><i class="dot dot-tree"></i> Trees (<span id="cntTree">0</span>)</span>
           </div>
           <div class="hint-text" id="interactionHint">

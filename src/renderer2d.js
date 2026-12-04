@@ -1,4 +1,4 @@
-import { WORLD_W, WORLD_H, MATERIALS } from './scenarios.js';
+import { WORLD_W, WORLD_H, MATERIALS, getRoadBounds, roadsCross } from './scenarios.js';
 
 // Shared 256-entry Inferno/Plasma RF power colormap LUT (RGBA)
 export const COLORMAP_LUT = (() => {
@@ -84,7 +84,7 @@ export class SimRenderer2D {
     ctx.fillRect(0, 0, cssW, cssH);
 
     // Urban ground base
-    ctx.fillStyle = '#111827';
+    ctx.fillStyle = world.isBlankMap ? '#0d1526' : '#111827';
     ctx.fillRect(vx, vy, vw, vh);
 
     ctx.save();
@@ -92,11 +92,24 @@ export class SimRenderer2D {
     ctx.rect(vx, vy, vw, vh);
     ctx.clip();
 
+    // Subtle 10m architectural plot grid (clearer on Blank Map / Builder tools)
+    const builderActive = Boolean(world.isBlankMap || uiState.toolMode);
+    ctx.strokeStyle = builderActive ? 'rgba(56, 189, 248, 0.11)' : 'rgba(148, 163, 184, 0.05)';
+    ctx.lineWidth = 1;
+    for (let gx = 10; gx < WORLD_W; gx += 10) {
+      const sx = vx + gx * scale;
+      ctx.beginPath(); ctx.moveTo(sx, vy); ctx.lineTo(sx, vy + vh); ctx.stroke();
+    }
+    for (let gy = 10; gy < WORLD_H; gy += 10) {
+      const sy = vy + gy * scale;
+      ctx.beginPath(); ctx.moveTo(vx, sy); ctx.lineTo(vx + vw, sy); ctx.stroke();
+    }
+
     // 1. Parks & Green Plazas
     this._drawParks(ctx, world.parks, scale);
 
     // 2. Realistic Road Network (sidewalks, asphalt, lane dashes, crosswalks)
-    this._drawRoads(ctx, world.roads, scale);
+    this._drawRoads(ctx, world.roads, scale, uiState);
 
     // 3. RF Coverage Heatmap (translucent so roads & parks shine through!)
     if (params.showHeatmap && heatmap) {
@@ -123,18 +136,30 @@ export class SimRenderer2D {
     this._drawLamps(ctx, world.lamps, scale);
     this._drawTrafficLights(ctx, world.trafficNet, scale);
 
-    // 8. Draft building preview
+    // 8. Draft building & Draft road previews
     if (uiState.draftBuilding) {
       const b = uiState.draftBuilding;
       const p = this.worldToScreen(b.x, b.y);
       ctx.save();
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.24)';
       ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 1.6;
       ctx.setLineDash([5, 4]);
       ctx.fillRect(p.x, p.y, b.w * scale, b.h * scale);
       ctx.strokeRect(p.x, p.y, b.w * scale, b.h * scale);
+      ctx.setLineDash([]);
+      if (b.w >= 4 && b.h >= 4) {
+        ctx.fillStyle = '#e0f2fe';
+        ctx.font = '700 10px "SF Mono", Menlo, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`${Math.round(b.w)}×${Math.round(b.h)}m`, p.x + (b.w * scale) * 0.5, p.y + (b.h * scale) * 0.5);
+      }
       ctx.restore();
+    }
+
+    if (uiState.draftRoad) {
+      this._drawDraftRoad(ctx, uiState.draftRoad, world.roads || [], scale);
     }
 
     // 8b. 2D Weather particles (rain, snow, wind streamlines)
@@ -144,10 +169,18 @@ export class SimRenderer2D {
 
     ctx.restore();
 
-    // Border & scale bar
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
-    ctx.lineWidth = 1;
+    // Crisp Map Boundary Perimeter & Dimension Markers
+    ctx.strokeStyle = world.isBlankMap ? 'rgba(56, 189, 248, 0.65)' : 'rgba(148, 163, 184, 0.32)';
+    ctx.lineWidth = world.isBlankMap ? 1.8 : 1.1;
     ctx.strokeRect(vx, vy, vw, vh);
+    if (world.isBlankMap) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(125, 211, 252, 0.78)';
+      ctx.font = '600 9.5px "SF Mono", Menlo, monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText(`MAP BOUNDARY: ${WORLD_W}m × ${WORLD_H}m`, vx + vw - 8, vy + 13);
+      ctx.restore();
+    }
     this._drawScaleBar(ctx, vx, vy, scale);
 
     // 9. Entities (Receivers, Base Stations, RIS panels, Flying Drones/UAVs)
@@ -198,70 +231,93 @@ export class SimRenderer2D {
     }
   }
 
-  _drawRoads(ctx, roads, scale) {
-    if (!roads) return;
-    const { x: vx, y: vy, w: vw, h: vh } = this.view;
+  _drawRoads(ctx, roads, scale, uiState = null) {
+    if (!roads || roads.length === 0) return;
+    const { x: vx, y: vy } = this.view;
+    const hRoads = roads.filter((r) => r.orient === 'h');
+    const vRoads = roads.filter((r) => r.orient === 'v');
 
-    // 1. Concrete Sidewalk Borders
+    // 1. Concrete Sidewalk Borders (respecting segment start..end)
     ctx.fillStyle = '#253042';
     for (const r of roads) {
+      const { start, end } = getRoadBounds(r);
+      const sPad = Math.max(0, start - 1.8);
+      const ePad = Math.min(r.orient === 'h' ? WORLD_W : WORLD_H, end + 1.8);
       const sw = (r.width + 3.6) * scale;
       if (r.orient === 'h') {
         const cy = vy + r.pos * scale;
-        ctx.fillRect(vx, cy - sw * 0.5, vw, sw);
+        ctx.fillRect(vx + sPad * scale, cy - sw * 0.5, (ePad - sPad) * scale, sw);
       } else {
         const cx = vx + r.pos * scale;
-        ctx.fillRect(cx - sw * 0.5, vy, sw, vh);
+        ctx.fillRect(cx - sw * 0.5, vy + sPad * scale, sw, (ePad - sPad) * scale);
+      }
+    }
+
+    // Also pave sidewalk + asphalt aprons around every active intersection so T-junction crosswalks sit cleanly on asphalt
+    for (const hr of hRoads) {
+      for (const vr of vRoads) {
+        if (!roadsCross(hr, vr)) continue;
+        const ix = vx + vr.pos * scale;
+        const iy = vy + hr.pos * scale;
+        const apronV = (vr.width + 8.8) * scale;
+        const apronH = (hr.width + 8.8) * scale;
+        ctx.fillStyle = '#253042';
+        ctx.fillRect(ix - apronV * 0.5, iy - (hr.width + 3.6) * 0.5 * scale, apronV, (hr.width + 3.6) * scale);
+        ctx.fillRect(ix - (vr.width + 3.6) * 0.5 * scale, iy - apronH * 0.5, (vr.width + 3.6) * scale, apronH);
       }
     }
 
     // 2. Dark Asphalt Roadbeds
     ctx.fillStyle = '#141b29';
     for (const r of roads) {
+      const { start, end } = getRoadBounds(r);
       const rw = r.width * scale;
       if (r.orient === 'h') {
         const cy = vy + r.pos * scale;
-        ctx.fillRect(vx, cy - rw * 0.5, vw, rw);
+        ctx.fillRect(vx + start * scale, cy - rw * 0.5, (end - start) * scale, rw);
       } else {
         const cx = vx + r.pos * scale;
-        ctx.fillRect(cx - rw * 0.5, vy, rw, vh);
+        ctx.fillRect(cx - rw * 0.5, vy + start * scale, rw, (end - start) * scale);
       }
     }
 
     // 3. Dashed Yellow Centerlines
     ctx.save();
-    ctx.strokeStyle = 'rgba(250, 204, 21, 0.42)';
+    ctx.strokeStyle = 'rgba(250, 204, 21, 0.45)';
     ctx.lineWidth = Math.max(1, 0.25 * scale);
     ctx.setLineDash([4 * scale, 3 * scale]);
     for (const r of roads) {
+      const { start, end } = getRoadBounds(r);
       ctx.beginPath();
       if (r.orient === 'h') {
         const cy = vy + r.pos * scale;
-        ctx.moveTo(vx, cy);
-        ctx.lineTo(vx + vw, cy);
+        ctx.moveTo(vx + start * scale, cy);
+        ctx.lineTo(vx + end * scale, cy);
       } else {
         const cx = vx + r.pos * scale;
-        ctx.moveTo(cx, vy);
-        ctx.lineTo(cx, vy + vh);
+        ctx.moveTo(cx, vy + start * scale);
+        ctx.lineTo(cx, vy + end * scale);
       }
       ctx.stroke();
     }
     ctx.restore();
 
-    // 4. Intersection Boxes & Zebra Crosswalks
-    const hRoads = roads.filter((r) => r.orient === 'h');
-    const vRoads = roads.filter((r) => r.orient === 'v');
+    // 4. Intersection Boxes, Zebra Crosswalks & Stop Bars at EVERY Road Crossing!
     for (const hr of hRoads) {
       for (const vr of vRoads) {
+        if (!roadsCross(hr, vr)) continue;
         const ix = vx + vr.pos * scale;
         const iy = vy + hr.pos * scale;
         const rwH = hr.width * scale;
         const rwV = vr.width * scale;
-        ctx.fillStyle = '#182131';
-        ctx.fillRect(ix - rwV * 0.5, iy - rwH * 0.5, rwV, rwH);
 
-        // Zebra crosswalk stripes on 4 approaches
-        ctx.fillStyle = 'rgba(226, 232, 240, 0.34)';
+        // Paved intersection box + crosswalk approaches
+        ctx.fillStyle = '#182131';
+        ctx.fillRect(ix - rwV * 0.5 - 4.2 * scale, iy - rwH * 0.5, rwV + 8.4 * scale, rwH);
+        ctx.fillRect(ix - rwV * 0.5, iy - rwH * 0.5 - 4.2 * scale, rwV, rwH + 8.4 * scale);
+
+        // Zebra crosswalk stripes on all 4 approaches
+        ctx.fillStyle = 'rgba(226, 232, 240, 0.42)';
         const stripes = 5;
         for (let s = 0; s < stripes; s++) {
           const f = (s + 0.5) / stripes - 0.5;
@@ -274,13 +330,88 @@ export class SimRenderer2D {
         }
 
         // White stop bars on right-hand approaches
-        ctx.fillStyle = 'rgba(248, 250, 252, 0.72)';
+        ctx.fillStyle = 'rgba(248, 250, 252, 0.76)';
         ctx.fillRect(ix - rwV * 0.5 - 3.9 * scale, iy + 0.3 * scale, 0.65 * scale, rwH * 0.46);
         ctx.fillRect(ix + rwV * 0.5 + 3.25 * scale, iy - rwH * 0.49, 0.65 * scale, rwH * 0.46);
         ctx.fillRect(ix - rwV * 0.49, iy - rwH * 0.5 - 3.9 * scale, rwV * 0.46, 0.65 * scale);
         ctx.fillRect(ix + 0.3 * scale, iy + rwH * 0.5 + 3.25 * scale, rwV * 0.46, 0.65 * scale);
       }
     }
+
+    // Highlight hovered road when using Erase tool
+    if (uiState && uiState.hoveredRoadId) {
+      const hr = roads.find((r) => r.id === uiState.hoveredRoadId);
+      if (hr) {
+        const { start, end } = getRoadBounds(hr);
+        ctx.save();
+        ctx.strokeStyle = '#f87171';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([5, 4]);
+        if (hr.orient === 'h') {
+          ctx.strokeRect(vx + start * scale, vy + (hr.pos - hr.width * 0.5) * scale, (end - start) * scale, hr.width * scale);
+        } else {
+          ctx.strokeRect(vx + (hr.pos - hr.width * 0.5) * scale, vy + start * scale, hr.width * scale, (end - start) * scale);
+        }
+        ctx.restore();
+      }
+    }
+  }
+
+  _drawDraftRoad(ctx, dr, existingRoads, scale) {
+    const { x: vx, y: vy } = this.view;
+    const { start, end } = getRoadBounds(dr);
+    const len = Math.max(0, end - start);
+    const rw = (dr.width || 10) * scale;
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(52, 211, 153, 0.22)';
+    ctx.strokeStyle = '#34d399';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([6, 4]);
+
+    if (dr.orient === 'h') {
+      const cy = vy + dr.pos * scale;
+      ctx.fillRect(vx + start * scale, cy - rw * 0.5, len * scale, rw);
+      ctx.strokeRect(vx + start * scale, cy - rw * 0.5, len * scale, rw);
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.85)';
+      ctx.beginPath();
+      ctx.moveTo(vx + start * scale, cy);
+      ctx.lineTo(vx + end * scale, cy);
+      ctx.stroke();
+    } else {
+      const cx = vx + dr.pos * scale;
+      ctx.fillRect(cx - rw * 0.5, vy + start * scale, rw, len * scale);
+      ctx.strokeRect(cx - rw * 0.5, vy + start * scale, rw, len * scale);
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.85)';
+      ctx.beginPath();
+      ctx.moveTo(cx, vy + start * scale);
+      ctx.lineTo(cx, vy + end * scale);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+
+    // Highlight automatic intersections (🚦 + crosswalks) that will be created!
+    let intCount = 0;
+    for (const r of existingRoads) {
+      const crosses = dr.orient === 'h'
+        ? (r.orient === 'v' && roadsCross(dr, r))
+        : (r.orient === 'h' && roadsCross(r, dr));
+      if (!crosses) continue;
+      intCount++;
+      const ix = vx + (dr.orient === 'h' ? r.pos : dr.pos) * scale;
+      const iy = vy + (dr.orient === 'h' ? dr.pos : r.pos) * scale;
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(ix, iy, 7.5 * scale * 0.5, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    const midX = dr.orient === 'h' ? vx + ((start + end) * 0.5) * scale : vx + dr.pos * scale;
+    const midY = dr.orient === 'h' ? vy + dr.pos * scale : vy + ((start + end) * 0.5) * scale;
+    const label = `${dr.orient === 'h' ? 'E-W' : 'N-S'} Road ${Math.round(len)}m${intCount > 0 ? ` • +${intCount} 🚦 Intersection${intCount > 1 ? 's' : ''}` : ''}`;
+    this._drawPillLabel(ctx, midX, midY - 12, label, '#34d399');
+    ctx.restore();
   }
 
   _drawHeatmap(ctx, heatmap, vx, vy, vw, vh) {

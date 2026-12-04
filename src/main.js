@@ -3,6 +3,9 @@ import {
   WORLD_H,
   getScenario,
   generateRandomCity,
+  makeRoad,
+  getRoadBounds,
+  generateStreetlamps,
   makeBuilding,
   makeTree,
   makeTx,
@@ -47,11 +50,29 @@ const btnView2D = document.getElementById('btnView2D');
 const btnView3D = document.getElementById('btnView3D');
 
 const scenarioSelect = document.getElementById('scenarioSelect');
+const btnBlankMap = document.getElementById('btnBlankMap');
 const btnRandomCity = document.getElementById('btnRandomCity');
+const btnAddRoad = document.getElementById('btnAddRoad');
 const btnAddBuilding = document.getElementById('btnAddBuilding');
+const btnEraseMap = document.getElementById('btnEraseMap');
 const btnCycleLights = document.getElementById('btnCycleLights');
 const btnTraffic = document.getElementById('btnTraffic');
 const trafficIcon = document.getElementById('trafficIcon');
+
+const mapBuilderCard = document.getElementById('mapBuilderCard');
+const builderModeBadge = document.getElementById('builderModeBadge');
+const builderRoadOpts = document.getElementById('builderRoadOpts');
+const builderBldgOpts = document.getElementById('builderBldgOpts');
+const builderTreeOpts = document.getElementById('builderTreeOpts');
+const roadWidthSelect = document.getElementById('roadWidthSelect');
+const chkRoadFullSpan = document.getElementById('chkRoadFullSpan');
+const bldgMatSelect = document.getElementById('bldgMatSelect');
+const bldgHeightSlider = document.getElementById('bldgHeightSlider');
+const bldgHeightVal = document.getElementById('bldgHeightVal');
+const treeKindSelect = document.getElementById('treeKindSelect');
+const btnStartBlankInside = document.getElementById('btnStartBlankInside');
+const btnClearMapAll = document.getElementById('btnClearMapAll');
+const builderStatsLine = document.getElementById('builderStatsLine');
 
 const weatherGrid = document.getElementById('weatherGrid');
 const weatherBadge = document.getElementById('weatherBadge');
@@ -76,6 +97,8 @@ const cntTx = document.getElementById('cntTx');
 const cntRis = document.getElementById('cntRis');
 const cntUav = document.getElementById('cntUav');
 const cntRx = document.getElementById('cntRx');
+const cntRoad = document.getElementById('cntRoad');
+const cntInt = document.getElementById('cntInt');
 const cntTree = document.getElementById('cntTree');
 
 const risModeGrid = document.getElementById('risModeGrid');
@@ -142,11 +165,18 @@ const weatherParticles = new WeatherParticles(420);
 const uiState = {
   viewMode: '3d',
   selectedId: null,
-  toolMode: null, // null | 'addBuilding' | 'addTree' | 'setWaypoint'
+  toolMode: null, // null | 'addRoad' | 'addBuilding' | 'addTree' | 'erase' | 'setWaypoint'
   dragTarget: null,
   drag3D: null,
   hoveredBuildingId: null,
+  hoveredRoadId: null,
   draftBuilding: null,
+  draftRoad: null,
+  roadWidth: 10,
+  roadFullSpan: false,
+  buildMat: 'concrete',
+  buildHeight: 22,
+  treeKind: 'auto',
   hoverWorld: null
 };
 
@@ -204,44 +234,313 @@ function syncUavHaltBox(uav) {
 }
 
 function updateCountsUI() {
+  const numRoads = (world.roads || []).length;
+  const numInts = world.trafficNet && world.trafficNet.intersections ? world.trafficNet.intersections.length : 0;
   cntTx.textContent = world.transmitters.length;
   cntRis.textContent = world.rises.length;
   cntUav.textContent = world.uavs.length;
   cntRx.textContent = world.receivers.length;
+  if (cntRoad) cntRoad.textContent = numRoads;
+  if (cntInt) cntInt.textContent = numInts;
   cntTree.textContent = world.trees.length;
   activeSummary.textContent = `${world.transmitters.length} Tx • ${world.rises.length} RIS • ${world.uavs.length} UAV`;
+  if (builderStatsLine) {
+    builderStatsLine.textContent = `${numRoads} Road${numRoads === 1 ? '' : 's'} • ${numInts} 🚦 Intersection${numInts === 1 ? '' : 's'} • ${world.buildings.length} Bldg${world.buildings.length === 1 ? '' : 's'} • ${world.trees.length} Tree${world.trees.length === 1 ? '' : 's'}`;
+  }
+}
+
+function rebuildCityInfrastructure() {
+  world.mapRevision = (world.mapRevision || 0) + 1;
+  world.lamps = generateStreetlamps(world.roads);
+  buildTrafficNetwork(world);
+  for (const uav of world.uavs) {
+    if (uav.halted && !checkUavCollision(uav.x, uav.y, uav.z, world)) {
+      uav.halted = false;
+      uav.haltedObstacle = null;
+      syncUavHaltBox(uav);
+    }
+  }
+  updateCountsUI();
+  updateHintAndBanner();
+  heatmapDirty = true;
+}
+
+function computeDraftRoad(startX, startY, curX, curY) {
+  const dx = curX - startX;
+  const dy = curY - startY;
+  const orient = Math.abs(dx) >= Math.abs(dy) ? 'h' : 'v';
+  const maxSpan = orient === 'h' ? WORLD_W : WORLD_H;
+  const maxPos = orient === 'h' ? WORLD_H : WORLD_W;
+
+  let pos = Math.max(7, Math.min(maxPos - 7, Math.round(orient === 'h' ? startY : startX)));
+  // Snap centerline to nearby collinear road so extending streets aligns cleanly
+  for (const r of world.roads || []) {
+    if (r.orient === orient && Math.abs(r.pos - pos) <= 5.5) {
+      pos = r.pos;
+      break;
+    }
+  }
+
+  let s, e;
+  if (uiState.roadFullSpan) {
+    s = 0;
+    e = maxSpan;
+  } else {
+    const a0 = orient === 'h' ? startX : startY;
+    const a1 = orient === 'h' ? curX : curY;
+    s = Math.max(0, Math.min(maxSpan, Math.round(Math.min(a0, a1))));
+    e = Math.max(0, Math.min(maxSpan, Math.round(Math.max(a0, a1))));
+    if (s <= 8) s = 0;
+    if (e >= maxSpan - 8) e = maxSpan;
+
+    // Auto-extend cleanly across any perpendicular road near the start/end so full crosswalks & signals install!
+    for (const pr of world.roads || []) {
+      if (pr.orient === orient) continue;
+      const pb = getRoadBounds(pr);
+      if (pos >= pb.start - 5 && pos <= pb.end + 5) {
+        if (Math.abs(s - pr.pos) <= pr.width * 0.5 + 5) {
+          s = Math.max(0, Math.min(s, Math.round(pr.pos - pr.width * 0.5 - 4)));
+        }
+        if (Math.abs(e - pr.pos) <= pr.width * 0.5 + 5) {
+          e = Math.min(maxSpan, Math.max(e, Math.round(pr.pos + pr.width * 0.5 + 4)));
+        }
+      }
+    }
+  }
+
+  return { orient, pos, start: s, end: e, width: uiState.roadWidth || 10 };
+}
+
+function commitDraftRoad(dr) {
+  if (!dr) return false;
+  let { orient, pos, start, end, width } = dr;
+  if (uiState.roadFullSpan) {
+    start = 0;
+    end = orient === 'h' ? WORLD_W : WORLD_H;
+  }
+  if (end - start < 9) return false;
+
+  // Merge with overlapping collinear road if drawn along the same street line
+  let merged = false;
+  for (const r of world.roads) {
+    if (r.orient === orient && Math.abs(r.pos - pos) < Math.max(r.width, width) * 0.82) {
+      const rb = getRoadBounds(r);
+      if (start <= rb.end + 4 && end >= rb.start - 4) {
+        r.start = Math.min(rb.start, start);
+        r.end = Math.max(rb.end, end);
+        r.width = Math.max(r.width, width);
+        r.isCustom = true;
+        merged = true;
+        break;
+      }
+    }
+  }
+  if (!merged) {
+    world.roads.push(makeRoad(orient, pos, start, end, width, true));
+  }
+
+  // Also ensure any perpendicular road that touches this new road extends cleanly across the new intersection
+  for (const pr of world.roads) {
+    if (pr.orient === orient) continue;
+    const pb = getRoadBounds(pr);
+    if (pr.pos >= start - pr.width * 0.5 - 1 && pr.pos <= end + pr.width * 0.5 + 1) {
+      if (Math.abs(pb.start - pos) <= width * 0.5 + 4.5 && pb.start > 0) {
+        pr.start = Math.max(0, Math.min(pb.start, Math.round(pos - width * 0.5 - 4)));
+      }
+      const pMax = pr.orient === 'h' ? WORLD_W : WORLD_H;
+      if (Math.abs(pb.end - pos) <= width * 0.5 + 4.5 && pb.end < pMax) {
+        pr.end = Math.min(pMax, Math.max(pb.end, Math.round(pos + width * 0.5 + 4)));
+      }
+    }
+  }
+
+  rebuildCityInfrastructure();
+  return true;
+}
+
+function commitDraftBuilding(b) {
+  if (!b || b.w < 3 || b.h < 3) return false;
+  world.buildings.push(
+    makeBuilding(
+      Math.round(b.x),
+      Math.round(b.y),
+      Math.round(b.w),
+      Math.round(b.h),
+      uiState.buildMat || 'concrete',
+      `B${world.buildings.length + 1}`,
+      uiState.buildHeight || 22
+    )
+  );
+  updateCountsUI();
+  heatmapDirty = true;
+  return true;
+}
+
+function hitTestRoad(wx, wy) {
+  for (let i = (world.roads || []).length - 1; i >= 0; i--) {
+    const r = world.roads[i];
+    const { start, end } = getRoadBounds(r);
+    const hw = r.width * 0.5 + 1.0;
+    if (r.orient === 'h' && Math.abs(wy - r.pos) <= hw && wx >= start - 1 && wx <= end + 1) return r;
+    if (r.orient === 'v' && Math.abs(wx - r.pos) <= hw && wy >= start - 1 && wy <= end + 1) return r;
+  }
+  return null;
+}
+
+function deleteMapFeature3D(sx, sy) {
+  // Check 3D trees (canopy + base) so clicking tree tops in 3D deletes accurately
+  for (let i = world.trees.length - 1; i >= 0; i--) {
+    const tr = world.trees[i];
+    for (const zTest of [tr.height * 0.55, 0]) {
+      const p = renderer3D.screenToPlaneWorld(sx, sy, zTest);
+      if (p && Math.hypot(p.x - tr.x, p.y - tr.y) <= tr.radius + 1.5) {
+        return deleteMapFeatureAt(tr.x, tr.y);
+      }
+    }
+  }
+  // Check 3D buildings (roof, mid-facade, and ground footprint)
+  for (let i = world.buildings.length - 1; i >= 0; i--) {
+    const b = world.buildings[i];
+    for (const zTest of [b.height * 0.85, b.height * 0.45, 0]) {
+      const p = renderer3D.screenToPlaneWorld(sx, sy, zTest);
+      if (p && p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h) {
+        world.buildings.splice(i, 1);
+        for (const uav of world.uavs) {
+          if (uav.halted && !checkUavCollision(uav.x, uav.y, uav.z, world)) {
+            uav.halted = false; uav.haltedObstacle = null; syncUavHaltBox(uav);
+          }
+        }
+        updateCountsUI();
+        updateHintAndBanner();
+        heatmapDirty = true;
+        return true;
+      }
+    }
+  }
+  const gp = renderer3D.screenToPlaneWorld(sx, sy, 0);
+  if (gp) return deleteMapFeatureAt(gp.x, gp.y);
+  return false;
+}
+
+function deleteMapFeatureAt(wx, wy) {
+  for (let i = world.trees.length - 1; i >= 0; i--) {
+    const tr = world.trees[i];
+    if (Math.hypot(wx - tr.x, wy - tr.y) <= tr.radius + 1.4) {
+      world.trees.splice(i, 1);
+      for (const uav of world.uavs) {
+        if (uav.halted && !checkUavCollision(uav.x, uav.y, uav.z, world)) {
+          uav.halted = false; uav.haltedObstacle = null; syncUavHaltBox(uav);
+        }
+      }
+      updateCountsUI();
+      updateHintAndBanner();
+      heatmapDirty = true;
+      return true;
+    }
+  }
+  for (let i = world.buildings.length - 1; i >= 0; i--) {
+    const b = world.buildings[i];
+    if (wx >= b.x && wx <= b.x + b.w && wy >= b.y && wy <= b.y + b.h) {
+      world.buildings.splice(i, 1);
+      for (const uav of world.uavs) {
+        if (uav.halted && !checkUavCollision(uav.x, uav.y, uav.z, world)) {
+          uav.halted = false; uav.haltedObstacle = null; syncUavHaltBox(uav);
+        }
+      }
+      updateCountsUI();
+      updateHintAndBanner();
+      heatmapDirty = true;
+      return true;
+    }
+  }
+  for (let i = (world.parks || []).length - 1; i >= 0; i--) {
+    const pk = world.parks[i];
+    if (wx >= pk.x && wx <= pk.x + pk.w && wy >= pk.y && wy <= pk.y + pk.h) {
+      world.parks.splice(i, 1);
+      world.mapRevision = (world.mapRevision || 0) + 1;
+      heatmapDirty = true;
+      return true;
+    }
+  }
+  const rd = hitTestRoad(wx, wy);
+  if (rd) {
+    world.roads = world.roads.filter((r) => r.id !== rd.id);
+    rebuildCityInfrastructure();
+    return true;
+  }
+  return false;
 }
 
 function setToolMode(mode) {
   uiState.toolMode = uiState.toolMode === mode ? null : mode;
-  btnAddBuilding.classList.toggle('active-tool', uiState.toolMode === 'addBuilding');
-  document.querySelectorAll('[data-add="tree"]').forEach((b) => b.classList.toggle('active-tool', uiState.toolMode === 'addTree'));
+  uiState.draftBuilding = null;
+  uiState.draftRoad = null;
+  uiState.hoveredRoadId = null;
 
-  if (uiState.toolMode === 'addBuilding' && uiState.viewMode === '3d') {
-    setViewMode('2d');
+  if (btnAddRoad) btnAddRoad.classList.toggle('active-tool', uiState.toolMode === 'addRoad');
+  btnAddBuilding.classList.toggle('active-tool', uiState.toolMode === 'addBuilding');
+  if (btnEraseMap) btnEraseMap.classList.toggle('active-tool', uiState.toolMode === 'erase');
+  document.querySelectorAll('[data-add="tree"]').forEach((b) => b.classList.toggle('active-tool', uiState.toolMode === 'addTree'));
+  document.querySelectorAll('.builder-tool-btn').forEach((b) => b.classList.toggle('active', b.dataset.tool === uiState.toolMode));
+
+  if (builderRoadOpts) builderRoadOpts.style.display = uiState.toolMode === 'addRoad' ? 'flex' : 'none';
+  if (builderBldgOpts) builderBldgOpts.style.display = uiState.toolMode === 'addBuilding' ? 'flex' : 'none';
+  if (builderTreeOpts) builderTreeOpts.style.display = uiState.toolMode === 'addTree' ? 'flex' : 'none';
+
+  if (builderModeBadge) {
+    const labels = {
+      addRoad: 'DRAW ROAD',
+      addBuilding: 'DRAW BLDG',
+      addTree: 'PLANT TREE',
+      erase: 'ERASE ITEM',
+      setWaypoint: 'SET TARGET'
+    };
+    builderModeBadge.textContent = labels[uiState.toolMode] || (world.isBlankMap ? 'CUSTOM MAP' : 'READY');
   }
-  simCanvas.classList.toggle('adding-building', uiState.toolMode === 'addBuilding');
+  if (mapBuilderCard) {
+    mapBuilderCard.classList.toggle('active-builder', Boolean(uiState.toolMode || world.isBlankMap));
+  }
+
+  // If entering a map-builder tool while in first-person cockpit POV, pull back to an overview camera so the map is easy to edit!
+  if (uiState.toolMode && uiState.viewMode === '3d' && (renderer3D.camera.mode === 'drone_pov' || renderer3D.camera.mode === 'car_pov')) {
+    renderer3D.setCameraPreset('iso', world);
+    camToolbar3D.querySelectorAll('[data-preset]').forEach((b) => b.classList.toggle('active', b.dataset.preset === 'iso'));
+  }
+
+  const isBuildDrag = uiState.toolMode === 'addBuilding' || uiState.toolMode === 'addRoad';
+  simCanvas.classList.toggle('adding-building', isBuildDrag);
+  simCanvas3D.classList.toggle('adding-building', isBuildDrag);
+
   const placing = uiState.toolMode === 'addTree' || uiState.toolMode === 'setWaypoint';
   simCanvas.classList.toggle('placing-item', placing);
   simCanvas3D.classList.toggle('placing-item', placing);
+
+  const erasing = uiState.toolMode === 'erase';
+  simCanvas.classList.toggle('erasing-item', erasing);
+  simCanvas3D.classList.toggle('erasing-item', erasing);
+
   updateHintAndBanner();
 }
 
 function updateHintAndBanner() {
-  if (uiState.toolMode === 'addBuilding') {
-    interactionHint.textContent = 'Drag on the 2D map to draw a new building • Click "+ 🏢" again to finish';
+  if (uiState.toolMode === 'addRoad') {
+    interactionHint.textContent = 'Drag on 3D or 2D map to lay a road • Crossing roads auto-installs 🚦 Traffic Lights & Crosswalks!';
+  } else if (uiState.toolMode === 'addBuilding') {
+    interactionHint.textContent = 'Drag on 3D or 2D map to construct a building • Right-drag/Shift-drag in 3D to orbit camera';
   } else if (uiState.toolMode === 'addTree') {
-    interactionHint.textContent = 'Click anywhere on the city map (2D or 3D) to plant a tree • Click "+ 🌳" again to exit';
+    interactionHint.textContent = 'Click anywhere on the 3D or 2D map to plant trees • Click "🌳 Tree" again to exit';
+  } else if (uiState.toolMode === 'erase') {
+    interactionHint.textContent = 'Click any Road, Building, or Tree on the 3D or 2D map to delete it';
   } else if (uiState.toolMode === 'setWaypoint') {
     interactionHint.textContent = 'Click any street, park, or location to send the selected entity there';
   } else if (uiState.viewMode === '3d') {
     if (renderer3D.camera.mode === 'drone_pov' || renderer3D.camera.mode === 'car_pov') {
       interactionHint.textContent = 'Drag to look around • Scroll to zoom lens • WASD / Arrows to pilot or drive • Click Hero/Street to exit POV';
     } else {
-      interactionHint.textContent = 'Orbit: Left-drag • Pan: Shift/Right-drag • Drag nodes in 3D • WASD/Arrows to move selected';
+      interactionHint.textContent = 'Orbit: Left-drag • Pan: Shift/Right-drag • Drag nodes in 3D • Use Custom Map Builder to add roads/buildings';
     }
   } else {
-    interactionHint.textContent = 'Drag any node or building • Drag RIS knob to rotate • Right-click building to delete';
+    interactionHint.textContent = 'Drag any node or building • Use Map Builder for Roads/Buildings/Trees • Right-click to delete';
   }
 
   const sel = getSelectedEntity();
@@ -667,13 +966,33 @@ function deployNewEntity(type) {
     world.receivers.push(newEnt);
   } else if (type === 'person') {
     const count = world.receivers.filter((r) => r.rxType === 'person').length + 1;
-    const pk = world.parks[0] || { x: 64, y: 50, w: 20, h: 12 };
-    const px = pk.x + pk.w * 0.5 + (Math.random() - 0.5) * 8;
-    const py = pk.y + pk.h * 0.5 + (Math.random() - 0.5) * 6;
-    newEnt = makeReceiver('person', px, py, `Person ${count}`, world.receivers.length, [
-      { x: pk.x + 2, y: pk.y + 2 }, { x: pk.x + pk.w - 2, y: pk.y + 2 },
-      { x: pk.x + pk.w - 2, y: pk.y + pk.h - 2 }, { x: pk.x + 2, y: pk.y + pk.h - 2 }
-    ], 0);
+    if (world.parks && world.parks.length > 0) {
+      const pk = world.parks[0];
+      const px = pk.x + pk.w * 0.5 + (Math.random() - 0.5) * 8;
+      const py = pk.y + pk.h * 0.5 + (Math.random() - 0.5) * 6;
+      newEnt = makeReceiver('person', px, py, `Person ${count}`, world.receivers.length, [
+        { x: pk.x + 2, y: pk.y + 2 }, { x: pk.x + pk.w - 2, y: pk.y + 2 },
+        { x: pk.x + pk.w - 2, y: pk.y + pk.h - 2 }, { x: pk.x + 2, y: pk.y + pk.h - 2 }
+      ], 0);
+    } else if (world.roads && world.roads.length > 0) {
+      const r0 = world.roads[count % world.roads.length];
+      const rb = getRoadBounds(r0);
+      const side = (r0.width * 0.5 + 1.3) * (count % 2 === 0 ? 1 : -1);
+      if (r0.orient === 'h') {
+        const sy = Math.max(3, Math.min(WORLD_H - 3, r0.pos + side));
+        const s0 = Math.max(6, rb.start + 4), s1 = Math.min(WORLD_W - 6, rb.end - 4);
+        newEnt = makeReceiver('person', (s0 + s1) * 0.5, sy, `Person ${count}`, world.receivers.length, [{ x: s0, y: sy }, { x: s1, y: sy }], 0);
+      } else {
+        const sx = Math.max(3, Math.min(WORLD_W - 3, r0.pos + side));
+        const s0 = Math.max(6, rb.start + 4), s1 = Math.min(WORLD_H - 6, rb.end - 4);
+        newEnt = makeReceiver('person', sx, (s0 + s1) * 0.5, `Person ${count}`, world.receivers.length, [{ x: sx, y: s0 }, { x: sx, y: s1 }], Math.PI / 2);
+      }
+    } else {
+      const pk = { x: 60, y: 42, w: 20, h: 12 };
+      newEnt = makeReceiver('person', 70, 48, `Person ${count}`, world.receivers.length, [
+        { x: pk.x, y: pk.y }, { x: pk.x + pk.w, y: pk.y }, { x: pk.x + pk.w, y: pk.y + pk.h }, { x: pk.x, y: pk.y + pk.h }
+      ], 0);
+    }
     world.receivers.push(newEnt);
   }
 
@@ -689,9 +1008,27 @@ function deployNewEntity(type) {
 // --- Load Scenario ---
 function loadWorld(newWorld) {
   world = newWorld;
+  world.mapRevision = (world.mapRevision || 0) + 1;
   buildTrafficNetwork(world);
   uiState.selectedId = world.receivers[0] ? world.receivers[0].id : null;
   fadingHistory.length = 0;
+
+  if (world.isBlankMap) {
+    if (uiState.toolMode !== 'addRoad') setToolMode('addRoad');
+    if (uiState.viewMode === '3d') {
+      renderer3D.setCameraPreset('iso', world);
+      camToolbar3D.querySelectorAll('[data-preset]').forEach((b) => b.classList.toggle('active', b.dataset.preset === 'iso'));
+    }
+  } else if (uiState.toolMode) {
+    setToolMode(null);
+  }
+  if (mapBuilderCard) {
+    mapBuilderCard.classList.toggle('active-builder', Boolean(uiState.toolMode || world.isBlankMap));
+  }
+  if (builderModeBadge && !uiState.toolMode) {
+    builderModeBadge.textContent = world.isBlankMap ? 'CUSTOM MAP' : 'READY';
+  }
+
   updateCountsUI();
   rebuildEntityChipsAndInspector();
   rebuildRxCards();
@@ -710,7 +1047,6 @@ function setViewMode(mode) {
   hudCanvas3D.style.display = is3D ? 'block' : 'none';
   camToolbar3D.style.display = is3D ? 'flex' : 'none';
 
-  if (is3D && uiState.toolMode === 'addBuilding') setToolMode(null);
   if (is3D) renderer3D.resize();
   else renderer2D.resize();
   updateHintAndBanner();
@@ -738,8 +1074,66 @@ btnView2D.addEventListener('click', () => setViewMode('2d'));
 btnView3D.addEventListener('click', () => setViewMode('3d'));
 
 scenarioSelect.addEventListener('change', (e) => loadWorld(getScenario(e.target.value)));
-btnRandomCity.addEventListener('click', () => loadWorld(generateRandomCity()));
+
+function activateBlankMap() {
+  scenarioSelect.value = 'blank';
+  loadWorld(getScenario('blank'));
+}
+
+if (btnBlankMap) btnBlankMap.addEventListener('click', activateBlankMap);
+if (btnStartBlankInside) btnStartBlankInside.addEventListener('click', activateBlankMap);
+
+if (btnClearMapAll) {
+  btnClearMapAll.addEventListener('click', () => {
+    world.roads = [];
+    world.buildings = [];
+    world.trees = [];
+    world.parks = [];
+    world.isBlankMap = true;
+    scenarioSelect.value = 'blank';
+    rebuildCityInfrastructure();
+    if (!uiState.toolMode) setToolMode('addRoad');
+  });
+}
+
+btnRandomCity.addEventListener('click', () => {
+  loadWorld(generateRandomCity());
+});
+if (btnAddRoad) btnAddRoad.addEventListener('click', () => setToolMode('addRoad'));
 btnAddBuilding.addEventListener('click', () => setToolMode('addBuilding'));
+if (btnEraseMap) btnEraseMap.addEventListener('click', () => setToolMode('erase'));
+
+if (mapBuilderCard) {
+  mapBuilderCard.querySelectorAll('.builder-tool-btn').forEach((btn) => {
+    btn.addEventListener('click', () => setToolMode(btn.dataset.tool));
+  });
+}
+if (roadWidthSelect) {
+  roadWidthSelect.addEventListener('change', (e) => {
+    uiState.roadWidth = Number(e.target.value);
+  });
+}
+if (chkRoadFullSpan) {
+  chkRoadFullSpan.addEventListener('change', (e) => {
+    uiState.roadFullSpan = e.target.checked;
+  });
+}
+if (bldgMatSelect) {
+  bldgMatSelect.addEventListener('change', (e) => {
+    uiState.buildMat = e.target.value;
+  });
+}
+if (bldgHeightSlider) {
+  bldgHeightSlider.addEventListener('input', (e) => {
+    uiState.buildHeight = Number(e.target.value);
+    if (bldgHeightVal) bldgHeightVal.textContent = `${uiState.buildHeight} m`;
+  });
+}
+if (treeKindSelect) {
+  treeKindSelect.addEventListener('change', (e) => {
+    uiState.treeKind = e.target.value;
+  });
+}
 
 document.querySelectorAll('[data-add]').forEach((btn) => {
   btn.addEventListener('click', () => deployNewEntity(btn.dataset.add));
@@ -940,6 +1334,10 @@ chkBeamPattern.addEventListener('change', (e) => { params.showBeamPattern = e.ta
 // --- Keyboard Movement Controls (WASD / Arrows / Q-E altitude) ---
 window.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  if (e.key === 'Escape' && uiState.toolMode) {
+    setToolMode(null);
+    return;
+  }
   const k = e.key.toLowerCase();
   if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'q', 'e'].includes(k)) {
     e.preventDefault();
@@ -999,8 +1397,13 @@ function handleMapClickPlacement(wx, wy) {
   const cx = Math.max(3, Math.min(WORLD_W - 3, wx));
   const cy = Math.max(3, Math.min(WORLD_H - 3, wy));
 
+  if (uiState.toolMode === 'erase') {
+    deleteMapFeatureAt(wx, wy);
+    return true;
+  }
   if (uiState.toolMode === 'addTree') {
-    world.trees.push(makeTree(cx, cy));
+    const kindArg = uiState.treeKind === 'auto' ? null : uiState.treeKind;
+    world.trees.push(makeTree(cx, cy, kindArg));
     updateCountsUI();
     heatmapDirty = true;
     return true;
@@ -1050,6 +1453,15 @@ simCanvas.addEventListener('pointerdown', (e) => {
   }
 
   if (handleMapClickPlacement(pt.x, pt.y)) return;
+
+  if (uiState.toolMode === 'addRoad') {
+    const x = Math.max(1, Math.min(WORLD_W - 1, pt.x));
+    const y = Math.max(1, Math.min(WORLD_H - 1, pt.y));
+    uiState.dragTarget = { type: 'newRoad', startX: x, startY: y };
+    uiState.draftRoad = computeDraftRoad(x, y, x, y);
+    simCanvas.setPointerCapture(e.pointerId);
+    return;
+  }
 
   if (uiState.toolMode === 'addBuilding') {
     const x = Math.max(1, Math.min(WORLD_W - 1, pt.x));
@@ -1117,27 +1529,34 @@ simCanvas.addEventListener('pointermove', (e) => {
       const x1 = Math.max(1, Math.min(WORLD_W - 1, pt.x));
       const y1 = Math.max(1, Math.min(WORLD_H - 1, pt.y));
       uiState.draftBuilding = { x: Math.min(t.startX, x1), y: Math.min(t.startY, y1), w: Math.abs(x1 - t.startX), h: Math.abs(y1 - t.startY) };
+    } else if (t.type === 'newRoad') {
+      uiState.draftRoad = computeDraftRoad(t.startX, t.startY, pt.x, pt.y);
     }
     heatmapDirty = true;
     return;
   }
 
-  if (!uiState.toolMode) {
+  if (uiState.toolMode === 'erase') {
     const hit = hitTest2D(pt.x, pt.y);
     uiState.hoveredBuildingId = hit && hit.type === 'building' ? hit.building.id : null;
+    const rd = !uiState.hoveredBuildingId ? hitTestRoad(pt.x, pt.y) : null;
+    uiState.hoveredRoadId = rd ? rd.id : null;
+  } else if (!uiState.toolMode) {
+    const hit = hitTest2D(pt.x, pt.y);
+    uiState.hoveredBuildingId = hit && hit.type === 'building' ? hit.building.id : null;
+    uiState.hoveredRoadId = null;
     simCanvas.style.cursor = hit ? 'grab' : 'default';
   }
 });
 
 simCanvas.addEventListener('pointerup', (e) => {
   if (uiState.dragTarget && uiState.dragTarget.type === 'newBuilding' && uiState.draftBuilding) {
-    const b = uiState.draftBuilding;
-    if (b.w >= 3 && b.h >= 3) {
-      const mats = ['concrete', 'steel', 'glass', 'brick'];
-      world.buildings.push(makeBuilding(Math.round(b.x), Math.round(b.y), Math.round(b.w), Math.round(b.h), mats[world.buildings.length % 4], `B${world.buildings.length + 1}`));
-      heatmapDirty = true;
-    }
+    commitDraftBuilding(uiState.draftBuilding);
     uiState.draftBuilding = null;
+  }
+  if (uiState.dragTarget && uiState.dragTarget.type === 'newRoad' && uiState.draftRoad) {
+    commitDraftRoad(uiState.draftRoad);
+    uiState.draftRoad = null;
   }
   if (uiState.dragTarget) {
     const draggedEnt = uiState.dragTarget.type === 'entity' ? uiState.dragTarget.entity : null;
@@ -1155,26 +1574,10 @@ simCanvas.addEventListener('pointerup', (e) => {
 simCanvas.addEventListener('contextmenu', (e) => {
   e.preventDefault();
   const pt = get2DPtr(e);
-  for (let i = world.buildings.length - 1; i >= 0; i--) {
-    const b = world.buildings[i];
-    if (pt.x >= b.x && pt.x <= b.x + b.w && pt.y >= b.y && pt.y <= b.y + b.h) {
-      world.buildings.splice(i, 1);
-      heatmapDirty = true;
-      return;
-    }
-  }
-  for (let i = world.trees.length - 1; i >= 0; i--) {
-    const tr = world.trees[i];
-    if (Math.hypot(pt.x - tr.x, pt.y - tr.y) <= tr.radius + 1) {
-      world.trees.splice(i, 1);
-      updateCountsUI();
-      heatmapDirty = true;
-      return;
-    }
-  }
+  deleteMapFeatureAt(pt.x, pt.y);
 });
 
-// --- 3D Canvas Interactions (Orbit / Pan / Zoom / Direct 3D Drag / Click-to-Move / Plant Tree) ---
+// --- 3D Canvas Interactions (Orbit / Pan / Zoom / 3D Map Builder / Direct 3D Drag) ---
 simCanvas3D.addEventListener('contextmenu', (e) => e.preventDefault());
 
 simCanvas3D.addEventListener('pointerdown', (e) => {
@@ -1182,13 +1585,18 @@ simCanvas3D.addEventListener('pointerdown', (e) => {
   const sx = e.clientX - rect.left;
   const sy = e.clientY - rect.top;
 
-  if (e.button === 0 && (uiState.toolMode === 'addTree' || uiState.toolMode === 'setWaypoint' || e.altKey)) {
+  if (e.button === 0 && !e.shiftKey && uiState.toolMode === 'erase' && !e.altKey) {
+    deleteMapFeature3D(sx, sy);
+    return;
+  }
+
+  if (e.button === 0 && !e.shiftKey && (uiState.toolMode === 'addTree' || uiState.toolMode === 'setWaypoint' || e.altKey)) {
     const gp = renderer3D.screenToPlaneWorld(sx, sy, 0);
-    if (gp && gp.x >= 0 && gp.x <= WORLD_W && gp.y >= 0 && gp.y <= WORLD_H) {
+    if (gp && gp.x >= -2 && gp.x <= WORLD_W + 2 && gp.y >= -2 && gp.y <= WORLD_H + 2) {
       if (e.altKey) {
         const sel = getSelectedEntity();
         if (sel && sel.kind === 'rx') {
-          sel.waypoint = { x: gp.x, y: gp.y };
+          sel.waypoint = { x: Math.max(2, Math.min(WORLD_W - 2, gp.x)), y: Math.max(2, Math.min(WORLD_H - 2, gp.y)) };
           sel.autoMove = false;
           const chk = document.getElementById('inspAutoMove');
           if (chk) chk.checked = false;
@@ -1196,6 +1604,23 @@ simCanvas3D.addEventListener('pointerdown', (e) => {
         }
       }
       if (handleMapClickPlacement(gp.x, gp.y)) return;
+    }
+  }
+
+  if (e.button === 0 && !e.shiftKey && (uiState.toolMode === 'addRoad' || uiState.toolMode === 'addBuilding')) {
+    const gp = renderer3D.screenToPlaneWorld(sx, sy, 0);
+    if (gp && gp.x >= -4 && gp.x <= WORLD_W + 4 && gp.y >= -4 && gp.y <= WORLD_H + 4) {
+      const x = Math.max(1, Math.min(WORLD_W - 1, gp.x));
+      const y = Math.max(1, Math.min(WORLD_H - 1, gp.y));
+      if (uiState.toolMode === 'addRoad') {
+        uiState.drag3D = { mode: 'newRoad', startX: x, startY: y };
+        uiState.draftRoad = computeDraftRoad(x, y, x, y);
+      } else {
+        uiState.drag3D = { mode: 'newBuilding', startX: x, startY: y };
+        uiState.draftBuilding = { x, y, w: 1, h: 1 };
+      }
+      simCanvas3D.setPointerCapture(e.pointerId);
+      return;
     }
   }
 
@@ -1263,6 +1688,16 @@ simCanvas3D.addEventListener('pointermove', (e) => {
         }
         heatmapDirty = true;
       }
+    } else if (d.mode === 'newRoad') {
+      const gp = renderer3D.screenToPlaneWorld(sx, sy, 0);
+      if (gp) uiState.draftRoad = computeDraftRoad(d.startX, d.startY, gp.x, gp.y);
+    } else if (d.mode === 'newBuilding') {
+      const gp = renderer3D.screenToPlaneWorld(sx, sy, 0);
+      if (gp) {
+        const x1 = Math.max(1, Math.min(WORLD_W - 1, gp.x));
+        const y1 = Math.max(1, Math.min(WORLD_H - 1, gp.y));
+        uiState.draftBuilding = { x: Math.min(d.startX, x1), y: Math.min(d.startY, y1), w: Math.abs(x1 - d.startX), h: Math.abs(y1 - d.startY) };
+      }
     }
     return;
   }
@@ -1278,6 +1713,13 @@ simCanvas3D.addEventListener('pointermove', (e) => {
 
 simCanvas3D.addEventListener('pointerup', (e) => {
   if (uiState.drag3D) {
+    if (uiState.drag3D.mode === 'newRoad' && uiState.draftRoad) {
+      commitDraftRoad(uiState.draftRoad);
+      uiState.draftRoad = null;
+    } else if (uiState.drag3D.mode === 'newBuilding' && uiState.draftBuilding) {
+      commitDraftBuilding(uiState.draftBuilding);
+      uiState.draftBuilding = null;
+    }
     const wasEnt = uiState.drag3D.mode === 'entity';
     const draggedEnt = wasEnt ? uiState.drag3D.entity : null;
     if (draggedEnt && draggedEnt.kind === 'rx' && draggedEnt.rxType === 'car') {

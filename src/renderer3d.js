@@ -1,4 +1,4 @@
-import { WORLD_W, WORLD_H } from './scenarios.js';
+import { WORLD_W, WORLD_H, getRoadBounds, roadsCross } from './scenarios.js';
 import { COLORMAP_LUT } from './renderer2d.js';
 import { WEATHER_PRESETS } from './weather.js';
 
@@ -427,8 +427,10 @@ export class SimRenderer3D {
    * Paint the crisp smart-city street, sidewalk, crosswalk, and park ground texture once per scenario.
    */
   _uploadCityGroundTexture(world) {
-    if (this.lastCityWorldRef === world) return;
+    const rev = world.mapRevision || 0;
+    if (this.lastCityWorldRef === world && this.lastCityMapRev === rev) return;
     this.lastCityWorldRef = world;
+    this.lastCityMapRev = rev;
 
     const c = this.cityMapCanvas;
     const ctx = c.getContext('2d');
@@ -436,13 +438,13 @@ export class SimRenderer3D {
     const sx = W / WORLD_W;
     const sy = H / WORLD_H;
 
-    // Base urban concrete ground
-    ctx.fillStyle = '#151f31';
+    // Base urban concrete / architectural plot ground
+    ctx.fillStyle = world.isBlankMap ? '#101a2c' : '#151f31';
     ctx.fillRect(0, 0, W, H);
 
-    // Subtle urban block micro-grid
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
-    ctx.lineWidth = 1;
+    // Subtle 10m urban block grid (clearer on Blank Map so plot coordinates are easy to judge)
+    ctx.strokeStyle = world.isBlankMap ? 'rgba(56, 189, 248, 0.16)' : 'rgba(148, 163, 184, 0.08)';
+    ctx.lineWidth = world.isBlankMap ? 1.5 : 1;
     for (let x = 0; x <= WORLD_W; x += 10) {
       ctx.beginPath(); ctx.moveTo(x * sx, 0); ctx.lineTo(x * sx, H); ctx.stroke();
     }
@@ -464,35 +466,55 @@ export class SimRenderer3D {
       ctx.fillRect(pk.x * sx, (pk.y + pk.h * 0.5 - 0.8) * sy, pk.w * sx, 1.6 * sy);
     }
 
-    // Concrete Sidewalk Borders along roads
     const roads = world.roads || [];
+    const hRoads = roads.filter((r) => r.orient === 'h');
+    const vRoads = roads.filter((r) => r.orient === 'v');
+
+    // Concrete Sidewalk Borders along road segments
     ctx.fillStyle = '#2c3a50';
     for (const r of roads) {
+      const { start, end } = getRoadBounds(r);
+      const sPad = Math.max(0, start - 1.9);
+      const ePad = Math.min(r.orient === 'h' ? WORLD_W : WORLD_H, end + 1.9);
       const sw = r.width + 3.8;
-      if (r.orient === 'h') ctx.fillRect(0, (r.pos - sw * 0.5) * sy, W, sw * sy);
-      else ctx.fillRect((r.pos - sw * 0.5) * sx, 0, sw * sx, H);
+      if (r.orient === 'h') ctx.fillRect(sPad * sx, (r.pos - sw * 0.5) * sy, (ePad - sPad) * sx, sw * sy);
+      else ctx.fillRect((r.pos - sw * 0.5) * sx, sPad * sy, sw * sx, (ePad - sPad) * sy);
     }
 
-    // Dark Asphalt Roads
+    // Sidewalk aprons around every active intersection
+    for (const hr of hRoads) {
+      for (const vr of vRoads) {
+        if (!roadsCross(hr, vr)) continue;
+        const apronV = vr.width + 8.8;
+        const apronH = hr.width + 8.8;
+        ctx.fillStyle = '#2c3a50';
+        ctx.fillRect((vr.pos - apronV * 0.5) * sx, (hr.pos - (hr.width + 3.8) * 0.5) * sy, apronV * sx, (hr.width + 3.8) * sy);
+        ctx.fillRect((vr.pos - (vr.width + 3.8) * 0.5) * sx, (hr.pos - apronH * 0.5) * sy, (vr.width + 3.8) * sx, apronH * sy);
+      }
+    }
+
+    // Dark Asphalt Road Segments
     ctx.fillStyle = '#111827';
     for (const r of roads) {
-      if (r.orient === 'h') ctx.fillRect(0, (r.pos - r.width * 0.5) * sy, W, r.width * sy);
-      else ctx.fillRect((r.pos - r.width * 0.5) * sx, 0, r.width * sx, H);
+      const { start, end } = getRoadBounds(r);
+      if (r.orient === 'h') ctx.fillRect(start * sx, (r.pos - r.width * 0.5) * sy, (end - start) * sx, r.width * sy);
+      else ctx.fillRect((r.pos - r.width * 0.5) * sx, start * sy, r.width * sx, (end - start) * sy);
     }
 
     // Curb edge lines
     ctx.strokeStyle = 'rgba(203, 213, 225, 0.24)';
     ctx.lineWidth = 2;
     for (const r of roads) {
+      const { start, end } = getRoadBounds(r);
       if (r.orient === 'h') {
         ctx.beginPath();
-        ctx.moveTo(0, (r.pos - r.width * 0.5) * sy); ctx.lineTo(W, (r.pos - r.width * 0.5) * sy);
-        ctx.moveTo(0, (r.pos + r.width * 0.5) * sy); ctx.lineTo(W, (r.pos + r.width * 0.5) * sy);
+        ctx.moveTo(start * sx, (r.pos - r.width * 0.5) * sy); ctx.lineTo(end * sx, (r.pos - r.width * 0.5) * sy);
+        ctx.moveTo(start * sx, (r.pos + r.width * 0.5) * sy); ctx.lineTo(end * sx, (r.pos + r.width * 0.5) * sy);
         ctx.stroke();
       } else {
         ctx.beginPath();
-        ctx.moveTo((r.pos - r.width * 0.5) * sx, 0); ctx.lineTo((r.pos - r.width * 0.5) * sx, H);
-        ctx.moveTo((r.pos + r.width * 0.5) * sx, 0); ctx.lineTo((r.pos + r.width * 0.5) * sx, H);
+        ctx.moveTo((r.pos - r.width * 0.5) * sx, start * sy); ctx.lineTo((r.pos - r.width * 0.5) * sx, end * sy);
+        ctx.moveTo((r.pos + r.width * 0.5) * sx, start * sy); ctx.lineTo((r.pos + r.width * 0.5) * sx, end * sy);
         ctx.stroke();
       }
     }
@@ -503,22 +525,24 @@ export class SimRenderer3D {
     ctx.lineWidth = 3;
     ctx.setLineDash([24, 18]);
     for (const r of roads) {
+      const { start, end } = getRoadBounds(r);
       ctx.beginPath();
-      if (r.orient === 'h') { ctx.moveTo(0, r.pos * sy); ctx.lineTo(W, r.pos * sy); }
-      else { ctx.moveTo(r.pos * sx, 0); ctx.lineTo(r.pos * sx, H); }
+      if (r.orient === 'h') { ctx.moveTo(start * sx, r.pos * sy); ctx.lineTo(end * sx, r.pos * sy); }
+      else { ctx.moveTo(r.pos * sx, start * sy); ctx.lineTo(r.pos * sx, end * sy); }
       ctx.stroke();
     }
     ctx.restore();
 
-    // Intersection Asphalt Patches & Zebra Crosswalks
-    const hRoads = roads.filter((r) => r.orient === 'h');
-    const vRoads = roads.filter((r) => r.orient === 'v');
+    // Intersection Asphalt Patches, Zebra Crosswalks & White Stop Bars at EVERY Road Crossing!
     for (const hr of hRoads) {
       for (const vr of vRoads) {
-        ctx.fillStyle = '#141d2e';
-        ctx.fillRect((vr.pos - vr.width * 0.5) * sx, (hr.pos - hr.width * 0.5) * sy, vr.width * sx, hr.width * sy);
+        if (!roadsCross(hr, vr)) continue;
 
-        ctx.fillStyle = 'rgba(241, 245, 249, 0.58)';
+        ctx.fillStyle = '#141d2e';
+        ctx.fillRect((vr.pos - vr.width * 0.5 - 4.2) * sx, (hr.pos - hr.width * 0.5) * sy, (vr.width + 8.4) * sx, hr.width * sy);
+        ctx.fillRect((vr.pos - vr.width * 0.5) * sx, (hr.pos - hr.width * 0.5 - 4.2) * sy, vr.width * sx, (hr.width + 8.4) * sy);
+
+        ctx.fillStyle = 'rgba(241, 245, 249, 0.62)';
         for (let s = 0; s < 5; s++) {
           const f = (s + 0.5) / 5 - 0.5;
           // Left & Right zebra stripes
@@ -530,17 +554,18 @@ export class SimRenderer3D {
         }
 
         // Painted white stop bars on each right-hand approach lane before crosswalk
-        ctx.fillStyle = 'rgba(248, 250, 252, 0.78)';
-        // Eastbound approach (left side, bottom half)
+        ctx.fillStyle = 'rgba(248, 250, 252, 0.80)';
         ctx.fillRect((vr.pos - vr.width * 0.5 - 3.9) * sx, (hr.pos + 0.3) * sy, 0.65 * sx, (hr.width * 0.46) * sy);
-        // Westbound approach (right side, top half)
         ctx.fillRect((vr.pos + vr.width * 0.5 + 3.25) * sx, (hr.pos - hr.width * 0.49) * sy, 0.65 * sx, (hr.width * 0.46) * sy);
-        // Southbound approach (top side, left half)
         ctx.fillRect((vr.pos - vr.width * 0.49) * sx, (hr.pos - hr.width * 0.5 - 3.9) * sy, (vr.width * 0.46) * sx, 0.65 * sy);
-        // Northbound approach (bottom side, right half)
         ctx.fillRect((vr.pos + 0.3) * sx, (hr.pos + hr.width * 0.5 + 3.25) * sy, (vr.width * 0.46) * sx, 0.65 * sy);
       }
     }
+
+    // Crisp outer boundary line painted directly on the map perimeter
+    ctx.strokeStyle = world.isBlankMap ? 'rgba(56, 189, 248, 0.85)' : 'rgba(148, 163, 184, 0.35)';
+    ctx.lineWidth = world.isBlankMap ? 6 : 3;
+    ctx.strokeRect(2, 2, W - 4, H - 4);
 
     const gl = this.gl;
     gl.bindTexture(gl.TEXTURE_2D, this.cityTex);
@@ -916,7 +941,7 @@ export class SimRenderer3D {
 
     // --- 2. Solid Lit 3D Geometry ---
     const litVerts = [];
-    this._buildPlatform(litVerts);
+    this._buildPlatform(litVerts, world);
     this._buildBuildings(litVerts, world.buildings);
     this._buildTrees(litVerts, world.trees);
     this._buildLamps(litVerts, world.lamps);
@@ -979,6 +1004,7 @@ export class SimRenderer3D {
     if (weatherParticles) {
       this._buildWeatherParticles3D(triVerts, lineVerts, weatherParticles, weather);
     }
+    this._buildDraftPreview3D(triVerts, lineVerts, uiState, world);
 
     gl.useProgram(this.progUnlit);
     gl.uniformMatrix4fv(this.locUnlit.uViewProj, false, this.viewProj);
@@ -1061,8 +1087,26 @@ export class SimRenderer3D {
     }
   }
 
-  _buildPlatform(out) {
+  _buildPlatform(out, world = null) {
     this._pushBox(out, 0, -1.35, 0, WORLD_W + 3, 2.5, WORLD_H + 3, [0.06, 0.09, 0.16], [0.08, 0.12, 0.20], 0);
+    // Architectural 3D Map Boundary Curbs & Corner Posts (highlights exact 140m x 92m plot limits!)
+    const isBlank = Boolean(world && world.isBlankMap);
+    const curbSide = isBlank ? [0.16, 0.36, 0.54] : [0.14, 0.20, 0.30];
+    const curbTop = isBlank ? [0.24, 0.66, 0.92] : [0.22, 0.30, 0.42];
+    const curbH = isBlank ? 0.65 : 0.38;
+    const hw = WORLD_W * 0.5 + 0.35;
+    const hh = WORLD_H * 0.5 + 0.35;
+    // North & South boundary walls
+    this._pushBox(out, 0, curbH * 0.5, -hh, WORLD_W + 1.4, curbH, 0.7, curbSide, curbTop, 0);
+    this._pushBox(out, 0, curbH * 0.5,  hh, WORLD_W + 1.4, curbH, 0.7, curbSide, curbTop, 0);
+    // West & East boundary walls
+    this._pushBox(out, -hw, curbH * 0.5, 0, 0.7, curbH, WORLD_H + 1.4, curbSide, curbTop, 0);
+    this._pushBox(out,  hw, curbH * 0.5, 0, 0.7, curbH, WORLD_H + 1.4, curbSide, curbTop, 0);
+    if (isBlank) {
+      for (const [cx, cz] of [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]]) {
+        this._pushBox(out, cx, 1.1, cz, 1.3, 2.2, 1.3, [0.20, 0.50, 0.75], [0.35, 0.82, 1.0], 0);
+      }
+    }
   }
 
   _buildBuildings(out, buildings) {
@@ -1106,9 +1150,15 @@ export class SimRenderer3D {
     if (!lamps) return;
     for (const l of lamps) {
       const p = to3D(l.x, l.y, 0);
+      const isX = l.axis === 'x';
+      const d = l.dir || 1;
+      const offX = isX ? d * 0.75 : 0;
+      const offZ = isX ? 0 : d * 0.75;
+      const tipX = isX ? d * 1.4 : 0;
+      const tipZ = isX ? 0 : d * 1.4;
       this._pushBox(out, p[0], 2.9, p[2], 0.25, 5.8, 0.25, [0.32, 0.38, 0.48], [0.4, 0.48, 0.58], 0);
-      this._pushBox(out, p[0], 5.85, p[2] + (l.dir || 1) * 0.75, 0.22, 0.22, 1.5, [0.36, 0.42, 0.52], [0.45, 0.52, 0.62], 0);
-      this._pushBox(out, p[0], 5.7, p[2] + (l.dir || 1) * 1.4, 0.55, 0.35, 0.55, [1.0, 0.90, 0.45], [1.0, 0.96, 0.65], 0);
+      this._pushBox(out, p[0] + offX, 5.85, p[2] + offZ, isX ? 1.5 : 0.22, 0.22, isX ? 0.22 : 1.5, [0.36, 0.42, 0.52], [0.45, 0.52, 0.62], 0);
+      this._pushBox(out, p[0] + tipX, 5.7, p[2] + tipZ, 0.55, 0.35, 0.55, [1.0, 0.90, 0.45], [1.0, 0.96, 0.65], 0);
     }
   }
 
@@ -1665,6 +1715,94 @@ export class SimRenderer3D {
     for (let i = 0; i < segs; i++) {
       const a0 = (i / segs) * Math.PI * 2, a1 = ((i + 1) / segs) * Math.PI * 2;
       triOut.push(...c, ...col, c[0] + Math.cos(a0) * radius, c[1], c[2] + Math.sin(a0) * radius, ...outer, c[0] + Math.cos(a1) * radius, c[1], c[2] + Math.sin(a1) * radius, ...outer);
+    }
+  }
+
+  _buildDraftPreview3D(triOut, lineOut, uiState, world) {
+    if (!uiState) return;
+
+    // 1. Live 3D Building Placement Ghost Volume + Wireframe
+    if (uiState.draftBuilding) {
+      const b = uiState.draftBuilding;
+      const h = uiState.buildHeight || 22;
+      const x0 = b.x - WORLD_W * 0.5;
+      const x1 = (b.x + b.w) - WORLD_W * 0.5;
+      const z0 = b.y - WORLD_H * 0.5;
+      const z1 = (b.y + b.h) - WORLD_H * 0.5;
+      const y0 = 0.15;
+      const y1 = h;
+      const cFill = [0.22, 0.74, 0.98, 0.24];
+      const cEdge = [0.45, 0.88, 1.0, 0.95];
+
+      // Translucent roof & walls
+      const pushQuad = (p0, p1, p2, p3) => {
+        triOut.push(...p0, ...cFill, ...p1, ...cFill, ...p2, ...cFill, ...p0, ...cFill, ...p2, ...cFill, ...p3, ...cFill);
+      };
+      pushQuad([x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]);
+      pushQuad([x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0]);
+      pushQuad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]);
+      pushQuad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]);
+      pushQuad([x1, y0, z0], [x1, y0, z1], [x1, y1, z1], [x1, y1, z0]);
+
+      const edges = [
+        [[x0, y0, z0], [x1, y0, z0]], [[x1, y0, z0], [x1, y0, z1]], [[x1, y0, z1], [x0, y0, z1]], [[x0, y0, z1], [x0, y0, z0]],
+        [[x0, y1, z0], [x1, y1, z0]], [[x1, y1, z0], [x1, y1, z1]], [[x1, y1, z1], [x0, y1, z1]], [[x0, y1, z1], [x0, y1, z0]],
+        [[x0, y0, z0], [x0, y1, z0]], [[x1, y0, z0], [x1, y1, z0]], [[x1, y0, z1], [x1, y1, z1]], [[x0, y0, z1], [x0, y1, z1]]
+      ];
+      for (const [a, e] of edges) lineOut.push(...a, ...cEdge, ...e, ...cEdge);
+    }
+
+    // 2. Live 3D Road Strip Preview + Automatic Intersection Preview Rings!
+    if (uiState.draftRoad) {
+      const dr = uiState.draftRoad;
+      const { start, end } = getRoadBounds(dr);
+      const hw = (dr.width || 10) * 0.5;
+      const x0 = (dr.orient === 'h' ? start : dr.pos - hw) - WORLD_W * 0.5;
+      const x1 = (dr.orient === 'h' ? end : dr.pos + hw) - WORLD_W * 0.5;
+      const z0 = (dr.orient === 'h' ? dr.pos - hw : start) - WORLD_H * 0.5;
+      const z1 = (dr.orient === 'h' ? dr.pos + hw : end) - WORLD_H * 0.5;
+      const y = 0.24;
+      const cRoad = [0.20, 0.84, 0.60, 0.30];
+      const cLine = [0.20, 0.92, 0.65, 0.95];
+
+      triOut.push(
+        x0, y, z0, ...cRoad, x1, y, z0, ...cRoad, x1, y, z1, ...cRoad,
+        x0, y, z0, ...cRoad, x1, y, z1, ...cRoad, x0, y, z1, ...cRoad
+      );
+      lineOut.push(
+        x0, y, z0, ...cLine, x1, y, z0, ...cLine,
+        x1, y, z0, ...cLine, x1, y, z1, ...cLine,
+        x1, y, z1, ...cLine, x0, y, z1, ...cLine,
+        x0, y, z1, ...cLine, x0, y, z0, ...cLine
+      );
+      if (dr.orient === 'h') {
+        this._pushDashedLine(lineOut, [x0, y + 0.05, (z0 + z1) * 0.5], [x1, y + 0.05, (z0 + z1) * 0.5], [0.98, 0.82, 0.16, 0.95], 2.2);
+      } else {
+        this._pushDashedLine(lineOut, [(x0 + x1) * 0.5, y + 0.05, z0], [(x0 + x1) * 0.5, y + 0.05, z1], [0.98, 0.82, 0.16, 0.95], 2.2);
+      }
+
+      for (const r of world.roads || []) {
+        const crosses = dr.orient === 'h'
+          ? (r.orient === 'v' && roadsCross(dr, r))
+          : (r.orient === 'h' && roadsCross(r, dr));
+        if (!crosses) continue;
+        const ix = dr.orient === 'h' ? r.pos : dr.pos;
+        const iy = dr.orient === 'h' ? dr.pos : r.pos;
+        const ic = to3D(ix, iy, 0.35);
+        this._pushRing(lineOut, ic, 6.2, 24, [1.0, 0.78, 0.18, 0.95]);
+        this._pushDisc(triOut, ic, 5.8, 20, [1.0, 0.78, 0.18, 0.28]);
+      }
+    }
+
+    // 3. Cursor placement ring in 3D when planting trees or drawing roads/buildings
+    if (uiState.hoverWorld && (uiState.toolMode === 'addTree' || uiState.toolMode === 'addRoad' || uiState.toolMode === 'addBuilding' || uiState.toolMode === 'erase')) {
+      const hp = to3D(uiState.hoverWorld.x, uiState.hoverWorld.y, 0.25);
+      const col = uiState.toolMode === 'erase'
+        ? [0.98, 0.44, 0.44, 0.92]
+        : uiState.toolMode === 'addTree'
+          ? [0.22, 0.88, 0.45, 0.92]
+          : [0.35, 0.82, 1.0, 0.88];
+      this._pushRing(lineOut, hp, uiState.toolMode === 'addTree' ? 2.6 : 2.0, 20, col);
     }
   }
 

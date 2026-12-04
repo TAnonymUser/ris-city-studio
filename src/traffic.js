@@ -1,4 +1,5 @@
 // Right-Hand Traffic Rules, Directed Lane Graph & 4-Way Traffic Light Controller
+import { WORLD_W, WORLD_H, getRoadBounds, roadsCross, nextId } from './scenarios.js';
 
 export const LANE_OFFSET = 2.6; // meters from road centerline (right-hand traffic)
 const CYCLE_DURATION = 18.0;    // total signal cycle seconds
@@ -28,19 +29,32 @@ function getLaneCoord(roadPos, dir) {
 
 /**
  * Build intersections, traffic lights, and directed right-hand lanes from world.roads.
+ * Supports both preset city grids and arbitrary custom user-drawn road networks
+ * (single streets, 1-intersection '+' crossroads, T-junctions, and multi-avenue grids).
  */
 export function buildTrafficNetwork(world) {
-  const hRoads = (world.roads || []).filter((r) => r.orient === 'h').sort((a, b) => a.pos - b.pos);
-  const vRoads = (world.roads || []).filter((r) => r.orient === 'v').sort((a, b) => a.pos - b.pos);
+  const allRoads = world.roads || [];
+  for (const r of allRoads) {
+    if (!r.id) r.id = nextId('road');
+  }
 
-  const intersections = [];
-  const intGrid = []; // intGrid[hi][vi]
+  const hRoads = allRoads.filter((r) => r.orient === 'h').sort((a, b) => a.pos - b.pos);
+  const vRoads = allRoads.filter((r) => r.orient === 'v').sort((a, b) => a.pos - b.pos);
+
+  const prevTime = world.trafficNet ? world.trafficNet.signalTime : 0;
+  const prevShift = world.trafficNet ? world.trafficNet.manualPhaseShift : 0;
+
+  const intersections = []; // True signalized road crossings (get 4-way traffic lights & crosswalks)
+  const intByPair = new Map();
 
   for (let hi = 0; hi < hRoads.length; hi++) {
-    intGrid[hi] = [];
     for (let vi = 0; vi < vRoads.length; vi++) {
       const hr = hRoads[hi];
       const vr = vRoads[vi];
+      if (!roadsCross(hr, vr)) continue;
+
+      const hb = getRoadBounds(hr);
+      const vb = getRoadBounds(vr);
       const inter = {
         id: `int_${vi}_${hi}`,
         vi,
@@ -49,42 +63,52 @@ export function buildTrafficNetwork(world) {
         y: hr.pos,
         wV: vr.width,
         wH: hr.width,
+        isSignalized: true,
+        arms: {
+          W: vr.pos - hb.start > vr.width * 0.5 + 3.5,
+          E: hb.end - vr.pos > vr.width * 0.5 + 3.5,
+          N: hr.pos - vb.start > hr.width * 0.5 + 3.5,
+          S: vb.end - hr.pos > hr.width * 0.5 + 3.5
+        },
         phaseOffset: ((vi + hi) % 2) * (CYCLE_DURATION * 0.5),
         ewState: 'green',
         nsState: 'red',
         outgoing: []
       };
       intersections.push(inter);
-      intGrid[hi][vi] = inter;
+      intByPair.set(`${hi}_${vi}`, inter);
     }
   }
 
   const lanes = [];
-  const addLane = (fromInt, toInt, dir, roadWidth, crossStartW, crossEndW) => {
+  const addLane = (fromNode, toNode, dir, roadWidth, crossStartW, crossEndW) => {
     const dv = DIR_VEC[dir];
-    const startPad = crossStartW * 0.5 + 1.4;
-    const endPad = crossEndW * 0.5 + 1.4;
+    const startPad = fromNode.isSignalized ? crossStartW * 0.5 + 1.4 : 0.6;
+    const endPad = toNode.isSignalized ? crossEndW * 0.5 + 1.4 : 0.6;
 
     let sx, sy, ex, ey;
     if (dir === 'E' || dir === 'W') {
-      const ly = getLaneCoord(fromInt.y, dir);
-      sx = fromInt.x + dv.dx * startPad;
-      ex = toInt.x - dv.dx * endPad;
+      const ly = getLaneCoord(fromNode.y, dir);
+      sx = fromNode.x + dv.dx * startPad;
+      ex = toNode.x - dv.dx * endPad;
       sy = ly;
       ey = ly;
     } else {
-      const lx = getLaneCoord(fromInt.x, dir);
+      const lx = getLaneCoord(fromNode.x, dir);
       sx = lx;
       ex = lx;
-      sy = fromInt.y + dv.dy * startPad;
-      ey = toInt.y - dv.dy * endPad;
+      sy = fromNode.y + dv.dy * startPad;
+      ey = toNode.y - dv.dy * endPad;
     }
 
-    const len = Math.max(1, Math.hypot(ex - sx, ey - sy));
+    const signedSpan = (ex - sx) * dv.dx + (ey - sy) * dv.dy;
+    if (signedSpan < 3.0) return;
+
+    const len = signedSpan;
     const lane = {
-      id: `lane_${fromInt.id}_${dir}`,
-      fromInt,
-      toInt,
+      id: `lane_${fromNode.id}_${toNode.id}_${dir}`,
+      fromInt: fromNode,
+      toInt: toNode,
       dir,
       axis: dv.axis,
       dx: dv.dx,
@@ -99,43 +123,118 @@ export function buildTrafficNetwork(world) {
       stopPos: Math.max(0.5, len - 2.6) // stop right behind white stop bar before crosswalk
     };
     lanes.push(lane);
-    fromInt.outgoing.push(lane);
+    fromNode.outgoing.push(lane);
   };
 
-  // Horizontal lanes between adjacent vertical intersections
+  let termCounter = 1;
+  const makeTerminal = (x, y, wV, wH) => ({
+    id: `term_${termCounter++}`,
+    x,
+    y,
+    wV,
+    wH,
+    isSignalized: false,
+    outgoing: []
+  });
+
+  // Build horizontal road lane chains (connecting intersections + custom/dead-end road endpoints)
   for (let hi = 0; hi < hRoads.length; hi++) {
-    for (let vi = 0; vi < vRoads.length - 1; vi++) {
-      const leftInt = intGrid[hi][vi];
-      const rightInt = intGrid[hi][vi + 1];
-      addLane(leftInt, rightInt, 'E', hRoads[hi].width, vRoads[vi].width, vRoads[vi + 1].width);
-      addLane(rightInt, leftInt, 'W', hRoads[hi].width, vRoads[vi + 1].width, vRoads[vi].width);
+    const hr = hRoads[hi];
+    const hb = getRoadBounds(hr);
+    const roadNodes = [];
+
+    for (let vi = 0; vi < vRoads.length; vi++) {
+      const inter = intByPair.get(`${hi}_${vi}`);
+      if (inter) roadNodes.push(inter);
+    }
+    roadNodes.sort((a, b) => a.x - b.x);
+
+    const includeEnds = Boolean(hr.isCustom || world.isBlankMap || roadNodes.length < 2);
+    if (includeEnds) {
+      const westX = Math.max(4.5, hb.start + 3.0);
+      const eastX = Math.min(WORLD_W - 4.5, hb.end - 3.0);
+      if (roadNodes.length === 0) {
+        if (eastX - westX >= 7.0) {
+          roadNodes.push(makeTerminal(westX, hr.pos, 2, hr.width));
+          roadNodes.push(makeTerminal(eastX, hr.pos, 2, hr.width));
+        }
+      } else {
+        if (roadNodes[0].x - westX >= roadNodes[0].wV * 0.5 + 7.0) {
+          roadNodes.unshift(makeTerminal(westX, hr.pos, 2, hr.width));
+        }
+        const last = roadNodes[roadNodes.length - 1];
+        if (eastX - last.x >= last.wV * 0.5 + 7.0) {
+          roadNodes.push(makeTerminal(eastX, hr.pos, 2, hr.width));
+        }
+      }
+    }
+
+    for (let k = 0; k < roadNodes.length - 1; k++) {
+      const leftN = roadNodes[k];
+      const rightN = roadNodes[k + 1];
+      addLane(leftN, rightN, 'E', hr.width, leftN.wV, rightN.wV);
+      addLane(rightN, leftN, 'W', hr.width, rightN.wV, leftN.wV);
     }
   }
 
-  // Vertical lanes between adjacent horizontal intersections
+  // Build vertical road lane chains (connecting intersections + custom/dead-end road endpoints)
   for (let vi = 0; vi < vRoads.length; vi++) {
-    for (let hi = 0; hi < hRoads.length - 1; hi++) {
-      const topInt = intGrid[hi][vi];
-      const botInt = intGrid[hi + 1][vi];
-      addLane(topInt, botInt, 'S', vRoads[vi].width, hRoads[hi].width, hRoads[hi + 1].width);
-      addLane(botInt, topInt, 'N', vRoads[vi].width, hRoads[hi + 1].width, hRoads[hi].width);
+    const vr = vRoads[vi];
+    const vb = getRoadBounds(vr);
+    const roadNodes = [];
+
+    for (let hi = 0; hi < hRoads.length; hi++) {
+      const inter = intByPair.get(`${hi}_${vi}`);
+      if (inter) roadNodes.push(inter);
+    }
+    roadNodes.sort((a, b) => a.y - b.y);
+
+    const includeEnds = Boolean(vr.isCustom || world.isBlankMap || roadNodes.length < 2);
+    if (includeEnds) {
+      const northY = Math.max(4.5, vb.start + 3.0);
+      const southY = Math.min(WORLD_H - 4.5, vb.end - 3.0);
+      if (roadNodes.length === 0) {
+        if (southY - northY >= 7.0) {
+          roadNodes.push(makeTerminal(vr.pos, northY, vr.width, 2));
+          roadNodes.push(makeTerminal(vr.pos, southY, vr.width, 2));
+        }
+      } else {
+        if (roadNodes[0].y - northY >= roadNodes[0].wH * 0.5 + 7.0) {
+          roadNodes.unshift(makeTerminal(vr.pos, northY, vr.width, 2));
+        }
+        const last = roadNodes[roadNodes.length - 1];
+        if (southY - last.y >= last.wH * 0.5 + 7.0) {
+          roadNodes.push(makeTerminal(vr.pos, southY, vr.width, 2));
+        }
+      }
+    }
+
+    for (let k = 0; k < roadNodes.length - 1; k++) {
+      const topN = roadNodes[k];
+      const botN = roadNodes[k + 1];
+      addLane(topN, botN, 'S', vr.width, topN.wH, botN.wH);
+      addLane(botN, topN, 'N', vr.width, botN.wH, topN.wH);
     }
   }
 
   world.trafficNet = {
     intersections,
     lanes,
-    signalTime: 0,
-    manualPhaseShift: 0
+    signalTime: prevTime,
+    manualPhaseShift: prevShift
   };
 
   updateTrafficLights(world, 0);
 
-  // Assign every existing car to a clean right-hand lane with varied directions
+  // Assign every existing car to a clean right-hand lane if lanes exist
   const cars = world.receivers.filter((r) => r.rxType === 'car');
-  cars.forEach((car, idx) => {
-    assignCarToLane(car, world.trafficNet, idx);
-  });
+  if (lanes.length === 0) {
+    cars.forEach((car) => { car.traffic = null; car.currentSpeed = 0; car.braking = false; });
+  } else {
+    cars.forEach((car, idx) => {
+      if (car.autoMove) assignCarToLane(car, world.trafficNet, idx);
+    });
+  }
 }
 
 /**
@@ -246,9 +345,14 @@ function chooseNextLane(inter, incomingDir) {
 function buildTurnCurve(fromLane, toLane) {
   const p0 = { x: fromLane.ex, y: fromLane.ey };
   const p2 = { x: toLane.sx, y: toLane.sy };
-  // Control point: intersection of incoming ray and outgoing ray (or midpoint if straight)
+  // Control point: smooth cul-de-sac arc for 180-deg dead-end U-turns, or 90-deg corner intersection
   let p1;
-  if (fromLane.dir === toLane.dir) {
+  if (toLane.dir === OPPOSITE_DIR[fromLane.dir]) {
+    p1 = {
+      x: 0.5 * (p0.x + p2.x) + fromLane.dx * 3.4,
+      y: 0.5 * (p0.y + p2.y) + fromLane.dy * 3.4
+    };
+  } else if (fromLane.dir === toLane.dir) {
     p1 = { x: 0.5 * (p0.x + p2.x), y: 0.5 * (p0.y + p2.y) };
   } else if (fromLane.axis === 'ew') {
     p1 = { x: p2.x, y: p0.y };
@@ -341,21 +445,23 @@ export function stepCarTraffic(car, world, dt) {
     }
   }
 
-  // 2. Lane mode: obey traffic light at upcoming intersection stop bar
+  // 2. Lane mode: obey traffic light at upcoming signalized intersection stop bar
   if (tr.mode === 'lane') {
     const lane = tr.lane;
-    const distToStop = lane.stopPos - tr.s;
-    const light = lane.axis === 'ew' ? lane.toInt.ewState : lane.toInt.nsState;
+    if (lane.toInt && lane.toInt.isSignalized) {
+      const distToStop = lane.stopPos - tr.s;
+      const light = lane.axis === 'ew' ? lane.toInt.ewState : lane.toInt.nsState;
 
-    // Stop cleanly before stop line on RED, or on YELLOW if we have room to brake comfortably
-    if ((light === 'red' || (light === 'yellow' && distToStop > 2.2)) && distToStop >= -0.8 && distToStop < 16.0) {
-      if (distToStop <= 0.4) {
-        desiredSpeed = 0;
-        mustStop = true;
-      } else {
-        // Smooth deceleration curve v = sqrt(2 * a * d)
-        const vBrake = Math.sqrt(2 * 4.5 * distToStop);
-        desiredSpeed = Math.min(desiredSpeed, vBrake);
+      // Stop cleanly before stop line on RED, or on YELLOW if we have room to brake comfortably
+      if ((light === 'red' || (light === 'yellow' && distToStop > 2.2)) && distToStop >= -0.8 && distToStop < 16.0) {
+        if (distToStop <= 0.4) {
+          desiredSpeed = 0;
+          mustStop = true;
+        } else {
+          // Smooth deceleration curve v = sqrt(2 * a * d)
+          const vBrake = Math.sqrt(2 * 4.5 * distToStop);
+          desiredSpeed = Math.min(desiredSpeed, vBrake);
+        }
       }
     }
   } else if (tr.mode === 'turn') {
