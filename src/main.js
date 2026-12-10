@@ -12,7 +12,7 @@ import {
   makeRis,
   makeUav,
   makeReceiver
-} from './scenarios.js?v=4';
+} from './scenarios.js?v=5';
 import {
   ELEMENT_PRESETS,
   evaluateSystem,
@@ -20,20 +20,24 @@ import {
   computeRisPolarPattern,
   computeHeatmapGrid,
   evaluatePointDbm
-} from './physics.js?v=4';
-import { SimRenderer2D } from './renderer2d.js?v=4';
-import { SimRenderer3D } from './renderer3d.js?v=4';
-import { drawPhaseStrip, drawFadingChart, drawThroughputBars } from './charts.js?v=4';
+} from './physics.js?v=5';
+import { SimRenderer2D } from './renderer2d.js?v=5';
+import { SimRenderer3D } from './renderer3d.js?v=5';
+import { drawPhaseStrip, drawFadingChart, drawThroughputBars } from './charts.js?v=5';
 import {
   buildTrafficNetwork,
   updateTrafficLights,
   cycleTrafficLightsNow,
   assignCarToLane,
   stepCarTraffic,
+  isPointInCrosswalk,
+  isPointWalkableForPerson,
+  assignPersonToSidewalk,
+  planPersonWaypoint,
   checkPersonCollision,
   chooseClearPersonHeading,
   stepPersonWalking
-} from './traffic.js?v=4';
+} from './traffic.js?v=5';
 import {
   WEATHER_PRESETS,
   createWeatherState,
@@ -42,7 +46,7 @@ import {
   sweepUavMove,
   stepUavAerodynamics,
   WeatherParticles
-} from './weather.js?v=4';
+} from './weather.js?v=5';
 
 // --- DOM Elements ---
 const simCanvas = document.getElementById('simCanvas');
@@ -566,10 +570,10 @@ function updateHintAndBanner() {
   if (sel.kind === 'rx') {
     if (sel.rxType === 'car' && uiState.viewMode === '3d' && renderer3D.camera.mode === 'car_pov') {
       controlBanner.innerHTML = `🚗 <strong>${sel.label} Driver POV</strong> • Drag to look around • <kbd>W</kbd>/<kbd>S</kbd> drive/reverse • <kbd>A</kbd>/<kbd>D</kbd> steer • Scroll to zoom`;
+    } else if (sel.rxType === 'person') {
+      controlBanner.innerHTML = `🚶 <strong>${sel.label}</strong> (Sidewalk &amp; Crosswalk Only) • <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / Arrows to walk • <kbd>Alt</kbd>+Click map to route via crosswalk`;
     } else {
-      const icon = sel.rxType === 'car' ? '🚗' : '🚶';
-      const verb = sel.rxType === 'car' ? 'drive' : 'walk';
-      controlBanner.innerHTML = `${icon} <strong>${sel.label}</strong> • <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / Arrows to ${verb} • <kbd>Alt</kbd>+Click map for destination`;
+      controlBanner.innerHTML = `🚗 <strong>${sel.label}</strong> • <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / Arrows to drive • <kbd>Alt</kbd>+Click map for destination`;
     }
   } else if (sel.kind === 'uav') {
     if (sel.halted) {
@@ -672,6 +676,7 @@ function rebuildEntityChipsAndInspector() {
       if (sel.autoMove) {
         sel.waypoint = null;
         if (sel.rxType === 'car') assignCarToLane(sel, world.trafficNet);
+        else if (sel.rxType === 'person') assignPersonToSidewalk(sel, world);
       }
     });
     document.getElementById('inspWaypoint').addEventListener('click', () => {
@@ -996,27 +1001,10 @@ function deployNewEntity(type) {
     world.receivers.push(newEnt);
   } else if (type === 'person') {
     const count = world.receivers.filter((r) => r.rxType === 'person').length + 1;
-    if (world.parks && world.parks.length > 0) {
-      const pk = world.parks[0];
-      const px = pk.x + pk.w * 0.5 + (Math.random() - 0.5) * 8;
-      const py = pk.y + pk.h * 0.5 + (Math.random() - 0.5) * 6;
-      newEnt = makeReceiver('person', px, py, `Person ${count}`, world.receivers.length, [
-        { x: pk.x + 2, y: pk.y + 2 }, { x: pk.x + pk.w - 2, y: pk.y + 2 },
-        { x: pk.x + pk.w - 2, y: pk.y + pk.h - 2 }, { x: pk.x + 2, y: pk.y + pk.h - 2 }
-      ], 0);
-    } else if (world.roads && world.roads.length > 0) {
-      const r0 = world.roads[count % world.roads.length];
-      const rb = getRoadBounds(r0);
-      const side = (r0.width * 0.5 + 1.3) * (count % 2 === 0 ? 1 : -1);
-      if (r0.orient === 'h') {
-        const sy = Math.max(3, Math.min(WORLD_H - 3, r0.pos + side));
-        const s0 = Math.max(6, rb.start + 4), s1 = Math.min(WORLD_W - 6, rb.end - 4);
-        newEnt = makeReceiver('person', (s0 + s1) * 0.5, sy, `Person ${count}`, world.receivers.length, [{ x: s0, y: sy }, { x: s1, y: sy }], 0);
-      } else {
-        const sx = Math.max(3, Math.min(WORLD_W - 3, r0.pos + side));
-        const s0 = Math.max(6, rb.start + 4), s1 = Math.min(WORLD_H - 6, rb.end - 4);
-        newEnt = makeReceiver('person', sx, (s0 + s1) * 0.5, `Person ${count}`, world.receivers.length, [{ x: sx, y: s0 }, { x: sx, y: s1 }], Math.PI / 2);
-      }
+    if (world.pedNet && world.pedNet.edges && world.pedNet.edges.length > 0) {
+      newEnt = makeReceiver('person', 60, 63.05, `Person ${count}`, world.receivers.length, null, 0);
+      newEnt._justSpawned = true;
+      assignPersonToSidewalk(newEnt, world, count - 1);
     } else {
       const pk = { x: 60, y: 42, w: 20, h: 12 };
       newEnt = makeReceiver('person', 70, 48, `Person ${count}`, world.receivers.length, [
@@ -1489,7 +1477,11 @@ function handleMapClickPlacement(wx, wy) {
   if (uiState.toolMode === 'setWaypoint') {
     const sel = getSelectedEntity();
     if (sel && sel.kind === 'rx') {
-      sel.waypoint = { x: cx, y: cy };
+      if (sel.rxType === 'person') {
+        planPersonWaypoint(sel, cx, cy, world);
+      } else {
+        sel.waypoint = { x: cx, y: cy };
+      }
       sel.autoMove = false;
       const chk = document.getElementById('inspAutoMove');
       if (chk) chk.checked = false;
@@ -1524,8 +1516,16 @@ simCanvas.addEventListener('pointerdown', (e) => {
   if (e.altKey) {
     const sel = getSelectedEntity();
     if (sel && sel.kind === 'rx') {
-      sel.waypoint = { x: Math.max(3, Math.min(WORLD_W - 3, pt.x)), y: Math.max(3, Math.min(WORLD_H - 3, pt.y)) };
+      const tx = Math.max(3, Math.min(WORLD_W - 3, pt.x));
+      const ty = Math.max(3, Math.min(WORLD_H - 3, pt.y));
+      if (sel.rxType === 'person') {
+        planPersonWaypoint(sel, tx, ty, world);
+      } else {
+        sel.waypoint = { x: tx, y: ty };
+      }
       sel.autoMove = false;
+      const chk = document.getElementById('inspAutoMove');
+      if (chk) chk.checked = false;
       return;
     }
   }
@@ -1589,6 +1589,13 @@ simCanvas.addEventListener('pointermove', (e) => {
         }
         syncUavHaltBox(t.entity);
         updateHintAndBanner();
+      } else if (t.entity.kind === 'rx' && t.entity.rxType === 'person') {
+        t.entity.x = cx;
+        t.entity.y = cy;
+        t.entity.waypoint = null;
+        if (world.pedNet && world.pedNet.edges && world.pedNet.edges.length > 0) {
+          assignPersonToSidewalk(t.entity, world);
+        }
       } else {
         t.entity.x = cx;
         t.entity.y = cy;
@@ -1641,6 +1648,8 @@ simCanvas.addEventListener('pointerup', (e) => {
     if (draggedEnt && draggedEnt.kind === 'rx' && draggedEnt.rxType === 'car') {
       draggedEnt.traffic = null;
       if (draggedEnt.autoMove) assignCarToLane(draggedEnt, world.trafficNet);
+    } else if (draggedEnt && draggedEnt.kind === 'rx' && draggedEnt.rxType === 'person') {
+      assignPersonToSidewalk(draggedEnt, world);
     }
     uiState.dragTarget = null;
     simCanvas.classList.remove('dragging');
@@ -1674,7 +1683,13 @@ simCanvas3D.addEventListener('pointerdown', (e) => {
       if (e.altKey) {
         const sel = getSelectedEntity();
         if (sel && sel.kind === 'rx') {
-          sel.waypoint = { x: Math.max(2, Math.min(WORLD_W - 2, gp.x)), y: Math.max(2, Math.min(WORLD_H - 2, gp.y)) };
+          const tx = Math.max(2, Math.min(WORLD_W - 2, gp.x));
+          const ty = Math.max(2, Math.min(WORLD_H - 2, gp.y));
+          if (sel.rxType === 'person') {
+            planPersonWaypoint(sel, tx, ty, world);
+          } else {
+            sel.waypoint = { x: tx, y: ty };
+          }
           sel.autoMove = false;
           const chk = document.getElementById('inspAutoMove');
           if (chk) chk.checked = false;
@@ -1760,6 +1775,13 @@ simCanvas3D.addEventListener('pointermove', (e) => {
           }
           syncUavHaltBox(d.entity);
           updateHintAndBanner();
+        } else if (d.entity.kind === 'rx' && d.entity.rxType === 'person') {
+          d.entity.x = cx;
+          d.entity.y = cy;
+          d.entity.waypoint = null;
+          if (world.pedNet && world.pedNet.edges && world.pedNet.edges.length > 0) {
+            assignPersonToSidewalk(d.entity, world);
+          }
         } else {
           d.entity.x = cx;
           d.entity.y = cy;
@@ -1803,6 +1825,8 @@ simCanvas3D.addEventListener('pointerup', (e) => {
     if (draggedEnt && draggedEnt.kind === 'rx' && draggedEnt.rxType === 'car') {
       draggedEnt.traffic = null;
       if (draggedEnt.autoMove) assignCarToLane(draggedEnt, world.trafficNet);
+    } else if (draggedEnt && draggedEnt.kind === 'rx' && draggedEnt.rxType === 'person') {
+      assignPersonToSidewalk(draggedEnt, world);
     }
     uiState.drag3D = null;
     simCanvas3D.classList.remove('dragging');
@@ -1882,23 +1906,43 @@ function stepMovement(dt) {
           }
         } else if (sel.rxType === 'person') {
           const walkSpd = Math.max(2.2, sel.speed || 2.5);
-          const nx = sel.x + wxDir * walkSpd * dt;
-          const ny = sel.y + wyDir * walkSpd * dt;
+          const step = walkSpd * dt;
+          const nx = sel.x + wxDir * step;
+          const ny = sel.y + wyDir * step;
           const pHit = checkPersonCollision(nx, ny, world);
-          if (!pHit) {
-            sel.x = nx;
-            sel.y = ny;
-            sel.heading = Math.atan2(wyDir, wxDir);
-            sel.currentSpeed = walkSpd;
-            sel.pauseTimer = 0;
-            movedAny = true;
-          } else {
-            // Person hit a Tree, Lamppost, or Building -> stop and change direction!
+          if (pHit) {
+            // Person hit a Tree, Lamppost, or Building -> stop and change direction along sidewalk!
             sel.currentSpeed = 0;
             sel.pauseTimer = 0.45;
             sel.lastObstacleHit = pHit.kind;
             sel.turnNoticeTimer = 1.6;
             sel.heading = chooseClearPersonHeading(sel, pHit, world);
+            if (world.pedNet && world.pedNet.edges && world.pedNet.edges.length > 0) {
+              assignPersonToSidewalk(sel, world);
+            }
+          } else {
+            // Sidewalk-only & zebra-crosswalk-only walking (with axis sliding along curbs)
+            let nextPt = null;
+            if (isPointWalkableForPerson(nx, ny, world)) {
+              nextPt = { x: nx, y: ny, hdg: Math.atan2(wyDir, wxDir) };
+            } else if (Math.abs(wxDir) > 0.15 && isPointWalkableForPerson(sel.x + Math.sign(wxDir) * step, sel.y, world)) {
+              nextPt = { x: sel.x + Math.sign(wxDir) * step, y: sel.y, hdg: wxDir > 0 ? 0 : Math.PI };
+            } else if (Math.abs(wyDir) > 0.15 && isPointWalkableForPerson(sel.x, sel.y + Math.sign(wyDir) * step, world)) {
+              nextPt = { x: sel.x, y: sel.y + Math.sign(wyDir) * step, hdg: wyDir > 0 ? Math.PI / 2 : -Math.PI / 2 };
+            }
+            if (nextPt) {
+              sel.x = nextPt.x;
+              sel.y = nextPt.y;
+              sel.heading = nextPt.hdg;
+              sel.currentSpeed = walkSpd;
+              sel.pauseTimer = 0;
+              sel.waitingCrosswalk = false;
+              sel.onCrosswalk = Boolean(isPointInCrosswalk(sel.x, sel.y, world));
+              sel.ped = null;
+              movedAny = true;
+            } else {
+              sel.currentSpeed = 0;
+            }
           }
         } else {
           const nx = Math.max(2, Math.min(WORLD_W - 2, sel.x + wxDir * spd * dt));
@@ -1933,9 +1977,10 @@ function stepMovement(dt) {
     if (isDragged) continue;
 
     if (rx.rxType === 'person') {
-      if (rx.waypoint || (params.trafficEnabled && rx.autoMove)) {
+      const isManualWalking = Boolean(sel && rx.id === sel.id && (fwd !== 0 || right !== 0));
+      if (!isManualWalking && (rx.waypoint || (params.trafficEnabled && rx.autoMove))) {
         if (stepPersonWalking(rx, world, dt)) movedAny = true;
-      } else if (!params.trafficEnabled) {
+      } else if (!params.trafficEnabled && !isManualWalking) {
         rx.currentSpeed = 0;
       }
       continue;

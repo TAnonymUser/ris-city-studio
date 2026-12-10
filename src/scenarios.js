@@ -167,14 +167,14 @@ export function generateStreetlamps(roads) {
 
   for (const r of hRoads) {
     const { start, end } = getRoadBounds(r);
-    const yTop = r.pos - r.width * 0.5 - 1.3;
-    const yBot = r.pos + r.width * 0.5 + 1.3;
+    const yTop = r.pos - r.width * 0.5 - 2.05;
+    const yBot = r.pos + r.width * 0.5 + 2.05;
     for (let x = Math.max(8, start + 6); x <= Math.min(WORLD_W - 8, end - 6); x += 26) {
-      const nearV = vRoads.some((vr) => roadsCross(r, vr) && Math.abs(x - vr.pos) < vr.width * 0.5 + 4.5);
+      const nearV = vRoads.some((vr) => roadsCross(r, vr) && Math.abs(x - vr.pos) < vr.width * 0.5 + 4.8);
       if (nearV) continue;
       if (yTop > 2) lamps.push({ x, y: yTop, dir: 1, axis: 'z' });
       const x2 = x + 13 <= Math.min(WORLD_W - 6, end - 4) ? x + 13 : x;
-      const nearV2 = vRoads.some((vr) => roadsCross(r, vr) && Math.abs(x2 - vr.pos) < vr.width * 0.5 + 4.5);
+      const nearV2 = vRoads.some((vr) => roadsCross(r, vr) && Math.abs(x2 - vr.pos) < vr.width * 0.5 + 4.8);
       if (!nearV2 && yBot < WORLD_H - 2) lamps.push({ x: x2, y: yBot, dir: -1, axis: 'z' });
     }
   }
@@ -182,14 +182,14 @@ export function generateStreetlamps(roads) {
   for (const r of vRoads) {
     if (!r.isCustom) continue;
     const { start, end } = getRoadBounds(r);
-    const xLeft = r.pos - r.width * 0.5 - 1.3;
-    const xRight = r.pos + r.width * 0.5 + 1.3;
+    const xLeft = r.pos - r.width * 0.5 - 2.05;
+    const xRight = r.pos + r.width * 0.5 + 2.05;
     for (let y = Math.max(8, start + 6); y <= Math.min(WORLD_H - 8, end - 6); y += 26) {
-      const nearH = hRoads.some((hr) => roadsCross(hr, r) && Math.abs(y - hr.pos) < hr.width * 0.5 + 4.5);
+      const nearH = hRoads.some((hr) => roadsCross(hr, r) && Math.abs(y - hr.pos) < hr.width * 0.5 + 4.8);
       if (nearH) continue;
       if (xLeft > 2) lamps.push({ x: xLeft, y, dir: 1, axis: 'x' });
       const y2 = y + 13 <= Math.min(WORLD_H - 6, end - 4) ? y + 13 : y;
-      const nearH2 = hRoads.some((hr) => roadsCross(hr, r) && Math.abs(y2 - hr.pos) < hr.width * 0.5 + 4.5);
+      const nearH2 = hRoads.some((hr) => roadsCross(hr, r) && Math.abs(y2 - hr.pos) < hr.width * 0.5 + 4.8);
       if (!nearH2 && xRight < WORLD_W - 2) lamps.push({ x: xRight, y: y2, dir: -1, axis: 'x' });
     }
   }
@@ -273,13 +273,13 @@ export function getScenario(key) {
     ];
 
     const trees = [
-      // Avenue tree lines & parks
+      // Avenue tree lines & parks (set along outer grass verge clear of sidewalks)
       ...[35, 43, 51, 59].map((x) => makeTree(x, 7.5)),
       ...[80, 88, 96, 104].map((x) => makeTree(x, 84.5)),
-      ...[34, 48, 62, 76, 90, 104].map((x) => makeTree(x, 27.2, 'deciduous', 7)),
-      ...[34, 48, 62, 76, 90, 104].map((x) => makeTree(x, 61.8, 'pine', 8.5)),
-      makeTree(15, 79, 'deciduous'),
-      makeTree(29, 79, 'pine')
+      ...[34, 48, 62, 76, 90, 104].map((x) => makeTree(x, 28.5, 'deciduous', 7)),
+      ...[34, 48, 62, 76, 90, 104].map((x) => makeTree(x, 60.8, 'pine', 8.5)),
+      makeTree(12, 81, 'deciduous'),
+      makeTree(29, 81, 'pine')
     ];
 
     return {
@@ -299,8 +299,8 @@ export function getScenario(key) {
         makeReceiver('car', 98, 67.5, 'Car 2', 1, [
           { x: 118.5, y: 68 }, { x: 118.5, y: 20 }, { x: 113.5, y: 20 }, { x: 113.5, y: 68 }
         ], -Math.PI / 2),
-        makeReceiver('person', 82, 77.5, 'Person 1', 2, [
-          { x: 64, y: 77.5 }, { x: 106, y: 77.5 }
+        makeReceiver('person', 96, 77.45, 'Person 1', 2, [
+          { x: 64, y: 77.45 }, { x: 109, y: 77.45 }
         ], 0)
       ]
     };
@@ -322,14 +322,14 @@ export function getScenario(key) {
       makeBuilding(94, 28, 16, 16, 'glass', 'Parkview A', 28),
       makeBuilding(94, 48, 16, 16, 'brick', 'Parkview B', 18),
       // Perimeter city blocks
-      makeBuilding(30, 2, 20, 9, 'glass', 'North 1', 24),
-      makeBuilding(56, 2, 26, 9, 'concrete', 'North 2', 20),
-      makeBuilding(88, 2, 22, 9, 'brick', 'North 3', 16),
+      makeBuilding(30, 2, 20, 8, 'glass', 'North 1', 24),
+      makeBuilding(56, 2, 26, 8, 'concrete', 'North 2', 20),
+      makeBuilding(88, 2, 22, 8, 'brick', 'North 3', 16),
       makeBuilding(30, 82, 22, 8, 'concrete', 'South 1', 17),
       makeBuilding(60, 82, 28, 8, 'glass', 'South 2', 22),
       makeBuilding(94, 82, 18, 8, 'concrete', 'South 3', 19),
-      makeBuilding(3, 28, 10, 18, 'brick', 'W1', 16),
-      makeBuilding(3, 50, 10, 16, 'concrete', 'W2', 20),
+      makeBuilding(3, 28, 9, 18, 'brick', 'W1', 16),
+      makeBuilding(3, 50, 9, 16, 'concrete', 'W2', 20),
       makeBuilding(126, 28, 11, 18, 'steel', 'E1', 27),
       makeBuilding(126, 50, 11, 16, 'glass', 'E2', 25)
     ];
@@ -339,10 +339,10 @@ export function getScenario(key) {
       makeTree(61, 33, 'deciduous', 9), makeTree(70, 32, 'pine', 10), makeTree(79, 34, 'deciduous', 8.5), makeTree(86, 33, 'pine', 9.5),
       makeTree(60, 43, 'pine', 10),     makeTree(69, 45, 'deciduous', 9), makeTree(78, 43, 'deciduous', 8), makeTree(85, 45, 'deciduous', 9),
       makeTree(62, 55, 'deciduous', 8.5), makeTree(72, 57, 'pine', 10), makeTree(82, 56, 'deciduous', 9), makeTree(86, 60, 'pine', 9),
-      // Street boulevard trees
-      ...[32, 46, 98, 108].map((x) => makeTree(x, 25.2, 'deciduous', 7)),
-      ...[32, 46, 98, 108].map((x) => makeTree(x, 66.5, 'deciduous', 7)),
-      makeTree(13, 82, 'pine'), makeTree(128, 10, 'deciduous')
+      // Street boulevard trees along grass verges
+      ...[32, 46, 98, 108].map((x) => makeTree(x, 26.2, 'deciduous', 7)),
+      ...[32, 46, 98, 108].map((x) => makeTree(x, 65.8, 'deciduous', 7)),
+      makeTree(11, 82, 'pine'), makeTree(128, 9, 'deciduous')
     ];
 
     return {
@@ -356,8 +356,8 @@ export function getScenario(key) {
       rises: [makeRis(115, 14, 134, 'RIS 1', 15)],
       uavs: [],
       receivers: [
-        makeReceiver('person', 73, 50, 'Person 1', 0, [
-          { x: 64, y: 38 }, { x: 82, y: 38 }, { x: 82, y: 60 }, { x: 64, y: 60 }
+        makeReceiver('person', 78, 67.55, 'Person 1', 0, [
+          { x: 58, y: 67.55 }, { x: 111, y: 67.55 }
         ], 0),
         makeReceiver('car', 86, 76.2, 'Car 1', 1, [
           { x: 22, y: 76.2 }, { x: 116, y: 76.2 }, { x: 116, y: 71.8 }, { x: 22, y: 71.8 }
@@ -386,8 +386,8 @@ export function getScenario(key) {
       makeBuilding(33, 58, 16, 14, 'brick', 'Loft 1', 17),
       makeBuilding(52, 58, 12, 14, 'concrete', 'Loft 2', 21),
       // Perimeter blocks
-      makeBuilding(34, 2, 28, 9, 'glass', 'N-Row 1', 23),
-      makeBuilding(82, 2, 26, 9, 'concrete', 'N-Row 2', 19),
+      makeBuilding(34, 2, 28, 8, 'glass', 'N-Row 1', 23),
+      makeBuilding(82, 2, 26, 8, 'concrete', 'N-Row 2', 19),
       makeBuilding(3, 26, 13, 16, 'concrete', 'W-Block 1', 18),
       makeBuilding(3, 58, 13, 14, 'brick', 'W-Block 2', 15),
       makeBuilding(126, 26, 11, 16, 'glass', 'E-Tower 1', 27),
@@ -418,9 +418,9 @@ export function getScenario(key) {
         makeReceiver('car', 56, 52.2, 'Car 1', 0, [
           { x: 26, y: 52.2 }, { x: 116, y: 52.2 }, { x: 116, y: 47.8 }, { x: 26, y: 47.8 }
         ], 0),
-        makeReceiver('person', 94, 65, 'Person 1', 1, [
-          { x: 83, y: 65 }, { x: 106, y: 65 }, { x: 106, y: 73 }, { x: 83, y: 73 }
-        ], 0)
+        makeReceiver('person', 84, 56.45, 'Person 1', 1, [
+          { x: 78.45, y: 56.45 }, { x: 111.55, y: 56.45 }
+        ], Math.PI)
       ]
     };
   }
@@ -440,8 +440,8 @@ export function getScenario(key) {
     // Central downtown skyscraper cluster blocking direct Tx -> Car & Person
     makeBuilding(30, 30, 19, 17, 'steel', 'Horizon Tower', 32),
     makeBuilding(53, 30, 17, 15, 'glass', 'Vertex HQ', 28),
-    makeBuilding(30, 50, 16, 12, 'brick', 'Old Exchange', 16),
-    makeBuilding(49, 49, 12, 13, 'concrete', 'Metro Annex', 21),
+    makeBuilding(30, 50, 16, 11, 'brick', 'Old Exchange', 16),
+    makeBuilding(49, 49, 12, 12, 'concrete', 'Metro Annex', 21),
     makeBuilding(89, 32, 15, 16, 'glass', 'East Atrium', 25),
     // North avenue blocks
     makeBuilding(58, 2, 22, 10, 'concrete', 'North 1', 19),
@@ -449,8 +449,8 @@ export function getScenario(key) {
     makeBuilding(3, 2, 9, 10, 'brick', 'NW Corner', 15),
     makeBuilding(124, 2, 13, 10, 'concrete', 'NE Corner', 21),
     // West flank blocks
-    makeBuilding(3, 30, 10, 16, 'concrete', 'West 1', 18),
-    makeBuilding(3, 49, 10, 13, 'brick', 'West 2', 15),
+    makeBuilding(3, 30, 9, 16, 'concrete', 'West 1', 18),
+    makeBuilding(3, 49, 9, 12, 'brick', 'West 2', 15),
     // South avenue reflectors
     makeBuilding(29, 80, 22, 9, 'concrete', 'South 1', 18),
     makeBuilding(55, 80, 24, 9, 'glass', 'South 2', 22),
@@ -466,11 +466,11 @@ export function getScenario(key) {
     makeTree(68, 59, 'pine', 9),        makeTree(78, 59, 'deciduous', 8),
     // North Plaza trees
     makeTree(34, 7.5, 'deciduous', 7.5), makeTree(42, 7.5, 'pine', 9), makeTree(50, 7.5, 'deciduous', 7.5),
-    // Boulevard street trees along main avenues
-    ...[32, 46, 62, 78, 94].map((x) => makeTree(x, 27.2, 'deciduous', 7.0)),
-    ...[32, 46, 94, 103].map((x) => makeTree(x, 62.6, 'deciduous', 7.0)),
-    ...[38, 66, 96].map((x) => makeTree(x, 77.6, 'pine', 8.0)),
-    makeTree(12, 81, 'deciduous', 7.5),
+    // Boulevard street trees along grass verges outside sidewalks
+    ...[32, 46, 62, 78, 94].map((x) => makeTree(x, 28.5, 'deciduous', 7.0)),
+    ...[92, 102].map((x) => makeTree(x, 61.2, 'deciduous', 7.0)),
+    ...[38, 66, 96].map((x) => makeTree(x, 78.6, 'pine', 8.0)),
+    makeTree(10, 81, 'deciduous', 7.5),
     makeTree(129, 82, 'pine', 8.5)
   ];
 
@@ -486,9 +486,9 @@ export function getScenario(key) {
     uavs: [makeUav(96, 56, 28, 'ris', 'UAV 1', 'hover')],
     receivers: [
       makeReceiver('car', 52, 72.6, 'Car 1', 0, null, 0),
-      makeReceiver('person', 96, 61.5, 'Person 1', 1, [
-        { x: 66, y: 62.5 }, { x: 105, y: 62.5 }, { x: 105, y: 52 }, { x: 86, y: 52 }
-      ], Math.PI),
+      makeReceiver('person', 98, 63.05, 'Person 1', 1, [
+        { x: 66, y: 63.05 }, { x: 107.05, y: 63.05 }
+      ], 0),
       makeReceiver('car', 92, 67.4, 'Car 2', 2, null, Math.PI)
     ]
   };
@@ -511,8 +511,8 @@ export function generateRandomCity() {
   const car1 = makeReceiver('car', 56 + Math.round(Math.random() * 26), 72.4, 'Car 1', 0, [
     { x: 24, y: 72.4 }, { x: 114, y: 72.4 }, { x: 114, y: 67.6 }, { x: 24, y: 67.6 }
   ], 0);
-  const person1 = makeReceiver('person', parkX + 11, 61.5, 'Person 1', 1, [
-    { x: parkX + 2, y: 61.5 }, { x: parkX + 20, y: 61.5 }, { x: parkX + 20, y: 48 }, { x: parkX + 2, y: 48 }
+  const person1 = makeReceiver('person', 96, 63.05, 'Person 1', 1, [
+    { x: 60, y: 63.05 }, { x: 109, y: 63.05 }
   ], 0);
 
   const buildings = [];
@@ -532,7 +532,7 @@ export function generateRandomCity() {
     // Stay off roads & parks
     let bad = false;
     for (const r of roads) {
-      const hw = r.width * 0.5 + 2.2;
+      const hw = r.width * 0.5 + 2.8;
       if (r.orient === 'h' && y < r.pos + hw && y + h > r.pos - hw) { bad = true; break; }
       if (r.orient === 'v' && x < r.pos + hw && x + w > r.pos - hw) { bad = true; break; }
     }
@@ -557,7 +557,7 @@ export function generateRandomCity() {
   for (let i = 0; i < 18; i++) {
     const txPos = 8 + Math.random() * (WORLD_W - 16);
     const tyPos = 8 + Math.random() * (WORLD_H - 16);
-    if (!pointOnRoad(txPos, tyPos, roads, 2.2) && !pointInAnyRect(txPos, tyPos, buildings, 2.2)) {
+    if (!pointOnRoad(txPos, tyPos, roads, 3.6) && !pointInAnyRect(txPos, tyPos, buildings, 2.2)) {
       trees.push(makeTree(txPos, tyPos));
     }
   }

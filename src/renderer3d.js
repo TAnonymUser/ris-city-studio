@@ -1,6 +1,6 @@
-import { WORLD_W, WORLD_H, getRoadBounds, roadsCross } from './scenarios.js?v=4';
-import { COLORMAP_LUT } from './renderer2d.js?v=4';
-import { WEATHER_PRESETS } from './weather.js?v=4';
+import { WORLD_W, WORLD_H, getRoadBounds, roadsCross } from './scenarios.js?v=5';
+import { COLORMAP_LUT } from './renderer2d.js?v=5';
+import { WEATHER_PRESETS } from './weather.js?v=5';
 
 const MAT_RGB = {
   concrete: { side: [0.17, 0.22, 0.31], top: [0.25, 0.32, 0.43] },
@@ -474,9 +474,9 @@ export class SimRenderer3D {
     ctx.fillStyle = '#2c3a50';
     for (const r of roads) {
       const { start, end } = getRoadBounds(r);
-      const sPad = Math.max(0, start - 1.9);
-      const ePad = Math.min(r.orient === 'h' ? WORLD_W : WORLD_H, end + 1.9);
-      const sw = r.width + 3.8;
+      const sPad = Math.max(0, start - 2.2);
+      const ePad = Math.min(r.orient === 'h' ? WORLD_W : WORLD_H, end + 2.2);
+      const sw = r.width + 4.4;
       if (r.orient === 'h') ctx.fillRect(sPad * sx, (r.pos - sw * 0.5) * sy, (ePad - sPad) * sx, sw * sy);
       else ctx.fillRect((r.pos - sw * 0.5) * sx, sPad * sy, sw * sx, (ePad - sPad) * sy);
     }
@@ -485,11 +485,11 @@ export class SimRenderer3D {
     for (const hr of hRoads) {
       for (const vr of vRoads) {
         if (!roadsCross(hr, vr)) continue;
-        const apronV = vr.width + 8.8;
-        const apronH = hr.width + 8.8;
+        const apronV = vr.width + 9.2;
+        const apronH = hr.width + 9.2;
         ctx.fillStyle = '#2c3a50';
-        ctx.fillRect((vr.pos - apronV * 0.5) * sx, (hr.pos - (hr.width + 3.8) * 0.5) * sy, apronV * sx, (hr.width + 3.8) * sy);
-        ctx.fillRect((vr.pos - (vr.width + 3.8) * 0.5) * sx, (hr.pos - apronH * 0.5) * sy, (vr.width + 3.8) * sx, apronH * sy);
+        ctx.fillRect((vr.pos - apronV * 0.5) * sx, (hr.pos - (hr.width + 4.4) * 0.5) * sy, apronV * sx, (hr.width + 4.4) * sy);
+        ctx.fillRect((vr.pos - (vr.width + 4.4) * 0.5) * sx, (hr.pos - apronH * 0.5) * sy, (vr.width + 4.4) * sx, apronH * sy);
       }
     }
 
@@ -1881,6 +1881,11 @@ export class SimRenderer3D {
         if (rx.pauseTimer > 0) {
           tagText = `🛑 ${rx.label} • Stopped (${rx.lastObstacleHit || 'Obstacle'})`;
           tagAccent = '#fbbf24';
+        } else if (rx.waitingCrosswalk) {
+          tagText = `⏳ ${rx.label} • Wait @ Crosswalk`;
+          tagAccent = '#fbbf24';
+        } else if (rx.onCrosswalk) {
+          tagText = `🚸 ${rx.label} • Crosswalk • ${dbm}`;
         } else if (rx.turnNoticeTimer > 0) {
           tagText = `↺ ${rx.label} • Turned • ${dbm}`;
         }

@@ -47,7 +47,7 @@ It models multi-transmitter, multi-RIS, and aerial drone (**UAV**) links serving
 - **Automatic Intersections, Crosswalks & Traffic Lights**: Whenever two user-drawn roads cross, the simulator automatically installs a **4-way intersection** complete with **4 zebra crosswalks**, **white stop bars**, **cantilevered 3D/2D traffic lights**, streetlamps, and connected right-hand vehicle lanes.
 - **Right-Hand Traffic Rules**: Opposing lanes move in opposite directions, perform smooth curved turns at intersections (and U-turns at road ends), maintain safe car-following distance, and yield to pedestrians.
 - **Working 4-Way Traffic Lights**: Staggered Green → Yellow → All-Red → Red signals at every intersection with glowing brake lights on stopping cars and an interactive **Switch Lights** button.
-- **Interactive Receiver Control & Pedestrian Obstacle Avoidance**: Select any **Car** or **Pedestrian** to drive/walk manually (`WASD` / Arrow Keys or D-Pad), set click-to-move destinations (`Alt + Click`), or adjust speed. Walking pedestrians physically detect **trees**, **lampposts**, and **buildings**—stopping on contact before turning onto a clear path.
+- **Sidewalk-Only Pedestrian Mobility, Crosswalk Routing & Obstacle Avoidance**: Pedestrians walk **exclusively on concrete sidewalks** (never jaywalking on asphalt lanes) and cross to the opposite side of a street **only via intersection zebra crosswalks** in coordination with the 4-way traffic signals. Select any **Car** or **Pedestrian** to drive/walk manually (`WASD` / Arrow Keys or D-Pad), or `Alt + Click` across a street to watch pedestrians automatically route along the sidewalk and cross via the nearest crosswalk. Walking pedestrians also physically detect **trees**, **lampposts**, and **buildings**—stopping on contact before reversing/turning along the sidewalk.
 
 ### 3. Multi-Node Deployment, Drones (UAVs), Car POV & Drone POV
 - Dynamically deploy additional **Base Stations (`+ Tx`)**, **RIS Panels (`+ RIS`)**, **Drones (`+ UAV`)**, **Cars (`+ 🚗`)**, **Pedestrians (`+ 🚶`)**, **Trees (`+ 🌳`)**, and **Buildings (`+ 🏢`)**.
@@ -75,7 +75,7 @@ ris-city-studio/
     ├── main.js         # App state, 2D/3D map builder tools, keyboard/mouse controls
     ├── physics.js      # TX beamforming, 3D blockage, multipath fading, multi-RIS optimization & heatmap
     ├── scenarios.js    # Preset urban districts, blank map builder, custom road helpers & random city
-    ├── traffic.js      # Dynamic intersection graph, 4-way traffic lights, right-hand lanes & pedestrian obstacle avoidance
+    ├── traffic.js      # Dynamic intersection graph, 4-way traffic lights, right-hand lanes, sidewalk/crosswalk pedestrian routing & obstacle avoidance
     ├── weather.js      # Wind turbulence, 3D UAV aerodynamics, building/tree collision halting & RF rain/snow fade
     ├── renderer3d.js   # Zero-dependency WebGL 3D renderer, Car Driver POV HUD & Drone FPV HUD
     ├── renderer2d.js   # Synchronized 2D top-down urban map & custom city editor

@@ -1,4 +1,4 @@
-import { WORLD_W, WORLD_H, MATERIALS, getRoadBounds, roadsCross } from './scenarios.js?v=4';
+import { WORLD_W, WORLD_H, MATERIALS, getRoadBounds, roadsCross } from './scenarios.js?v=5';
 
 // Shared 256-entry Inferno/Plasma RF power colormap LUT (RGBA)
 export const COLORMAP_LUT = (() => {
@@ -241,9 +241,9 @@ export class SimRenderer2D {
     ctx.fillStyle = '#253042';
     for (const r of roads) {
       const { start, end } = getRoadBounds(r);
-      const sPad = Math.max(0, start - 1.8);
-      const ePad = Math.min(r.orient === 'h' ? WORLD_W : WORLD_H, end + 1.8);
-      const sw = (r.width + 3.6) * scale;
+      const sPad = Math.max(0, start - 2.2);
+      const ePad = Math.min(r.orient === 'h' ? WORLD_W : WORLD_H, end + 2.2);
+      const sw = (r.width + 4.4) * scale;
       if (r.orient === 'h') {
         const cy = vy + r.pos * scale;
         ctx.fillRect(vx + sPad * scale, cy - sw * 0.5, (ePad - sPad) * scale, sw);
@@ -259,11 +259,11 @@ export class SimRenderer2D {
         if (!roadsCross(hr, vr)) continue;
         const ix = vx + vr.pos * scale;
         const iy = vy + hr.pos * scale;
-        const apronV = (vr.width + 8.8) * scale;
-        const apronH = (hr.width + 8.8) * scale;
+        const apronV = (vr.width + 9.2) * scale;
+        const apronH = (hr.width + 9.2) * scale;
         ctx.fillStyle = '#253042';
-        ctx.fillRect(ix - apronV * 0.5, iy - (hr.width + 3.6) * 0.5 * scale, apronV, (hr.width + 3.6) * scale);
-        ctx.fillRect(ix - (vr.width + 3.6) * 0.5 * scale, iy - apronH * 0.5, (vr.width + 3.6) * scale, apronH);
+        ctx.fillRect(ix - apronV * 0.5, iy - (hr.width + 4.4) * 0.5 * scale, apronV, (hr.width + 4.4) * scale);
+        ctx.fillRect(ix - (vr.width + 4.4) * 0.5 * scale, iy - apronH * 0.5, (vr.width + 4.4) * scale, apronH);
       }
     }
 
@@ -864,14 +864,23 @@ export class SimRenderer2D {
     const p = this.worldToScreen(rx.x, rx.y);
     ctx.save();
 
-    // Waypoint target indicator if manually commanded
+    // Waypoint target indicator (traces exact sidewalk + crosswalk path for pedestrians!)
     if (rx.waypoint) {
       const wp = this.worldToScreen(rx.waypoint.x, rx.waypoint.y);
       ctx.strokeStyle = rx.color;
-      ctx.lineWidth = 1.2;
+      ctx.lineWidth = 1.4;
       ctx.setLineDash([4, 4]);
       ctx.beginPath();
       ctx.moveTo(p.x, p.y);
+      if (rx.rxType === 'person' && rx.ped && rx.ped.edgeQueue && rx.ped.edgeQueue.length > 0) {
+        const curEnd = this.worldToScreen(rx.ped.edge.to.x, rx.ped.edge.to.y);
+        ctx.lineTo(curEnd.x, curEnd.y);
+        for (let qi = 0; qi < rx.ped.edgeQueue.length - 1; qi++) {
+          const qe = rx.ped.edgeQueue[qi];
+          const qp = this.worldToScreen(qe.to.x, qe.to.y);
+          ctx.lineTo(qp.x, qp.y);
+        }
+      }
       ctx.lineTo(wp.x, wp.y);
       ctx.stroke();
       ctx.setLineDash([]);
@@ -946,6 +955,11 @@ export class SimRenderer2D {
       if (rx.pauseTimer > 0) {
         rxText = `🛑 ${rx.label} • Stopped (${rx.lastObstacleHit || 'Obstacle'})`;
         rxAccent = '#fbbf24';
+      } else if (rx.waitingCrosswalk) {
+        rxText = `⏳ ${rx.label} • Wait @ Crosswalk`;
+        rxAccent = '#fbbf24';
+      } else if (rx.onCrosswalk) {
+        rxText = `🚸 ${rx.label} • Crosswalk • ${sub}`;
       } else if (rx.turnNoticeTimer > 0) {
         rxText = `↺ ${rx.label} • Turned • ${sub}`;
       }

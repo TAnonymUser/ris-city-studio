@@ -1,4 +1,4 @@
-import { WORLD_W, WORLD_H } from './scenarios.js?v=4';
+import { WORLD_W, WORLD_H } from './scenarios.js?v=5';
 
 export const WEATHER_PRESETS = {
   clear: {
