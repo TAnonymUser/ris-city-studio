@@ -1,5 +1,5 @@
 // Right-Hand Traffic Rules, Directed Lane Graph & 4-Way Traffic Light Controller
-import { WORLD_W, WORLD_H, getRoadBounds, roadsCross, nextId } from './scenarios.js?v=6';
+import { WORLD_W, WORLD_H, getRoadBounds, roadsCross, nextId } from './scenarios.js?v=7';
 
 export const LANE_OFFSET = 2.6;  // meters from road centerline (right-hand traffic)
 export const SIDEWALK_GAP = 1.45; // meters outside road curb (aligns with zebra crosswalks)

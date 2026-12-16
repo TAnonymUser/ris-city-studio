@@ -1200,6 +1200,83 @@ input[type="range"]::-webkit-slider-thumb {
 }
 .record-toast button:hover { color: #ffffff; }
 
+/* --- Full-Screen Studio & Edge-to-Edge Scene Mode --- */
+.btn-fullscreen {
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.16), rgba(15, 23, 42, 0.92));
+  border-color: rgba(56, 189, 248, 0.42);
+  color: #e0f2fe;
+}
+.btn-fullscreen:hover {
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.30), rgba(22, 35, 61, 0.96));
+  border-color: rgba(56, 189, 248, 0.75);
+  color: #ffffff;
+}
+.btn-fullscreen.active {
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.34), rgba(16, 185, 129, 0.26));
+  border-color: #38bdf8;
+  color: #ffffff;
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.35);
+}
+
+.cam-btn-fs {
+  color: #bae6fd;
+}
+.cam-btn-fs.active {
+  background: rgba(56, 189, 248, 0.28);
+  border-color: #38bdf8;
+  color: #ffffff;
+}
+
+.stage-fs-btn {
+  position: absolute;
+  right: 14px;
+  bottom: 12px;
+  background: rgba(9, 14, 26, 0.88);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(56, 189, 248, 0.36);
+  border-radius: var(--radius-sm);
+  padding: 5px 10px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #e0f2fe;
+  cursor: pointer;
+  z-index: 6;
+  transition: all 0.14s ease;
+}
+.stage-fs-btn:hover {
+  background: rgba(17, 29, 52, 0.95);
+  border-color: #38bdf8;
+  color: #ffffff;
+}
+.stage-fs-btn.active {
+  background: rgba(56, 189, 248, 0.26);
+  border-color: #38bdf8;
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.35);
+}
+
+/* Immersive Edge-to-Edge Full-Scene Mode (collapses topbar & sidebars to 100vw x 100vh) */
+.app-shell.scene-fullscreen .topbar,
+.app-shell.scene-fullscreen .panel-left,
+.app-shell.scene-fullscreen .panel-right,
+.app-shell.scene-fullscreen .canvas-toolbar {
+  display: none !important;
+}
+.app-shell.scene-fullscreen .workspace {
+  grid-template-columns: 1fr !important;
+  width: 100vw;
+  height: 100vh;
+}
+.app-shell.scene-fullscreen .viewport-container,
+.app-shell.scene-fullscreen .canvas-stage {
+  width: 100vw;
+  height: 100vh;
+}
+.app-shell.scene-fullscreen .value-chart-popup {
+  right: 18px;
+  bottom: 50px;
+}
+
 @media (max-width: 1280px) {
   .workspace { grid-template-columns: 280px 1fr 295px; }
 }

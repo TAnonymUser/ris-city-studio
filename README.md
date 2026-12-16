@@ -61,9 +61,10 @@ It models multi-transmitter, multi-RIS, and aerial drone (**UAV**) links serving
 - **Drone Aerodynamics**: Altitude wind-shear, turbulent gusts, rain/snow drag, downwind hover drift, and visible 3D pitch & roll banking.
 - **Wind-Induced RF Impact**: Frequency-dependent rain/snow atmospheric attenuation (severe at 28 GHz mmWave), wet foliage loss, wind-driven Doppler increase, and wind-induced **UAV beam-pointing jitter loss**.
 
-### 5. Per-Value Interactive Live Charts & HD Scene Video Recording
+### 5. Per-Value Interactive Live Charts, HD Scene Video Recording & Full-Screen Mode
 - **Click-Any-Value Live Chart Inspector**: Every displayed telemetry metric and physics parameter across the dashboard features an inline chart option—clicking any value (or its chart icon) opens a draggable real-time oscilloscope chart pre-populated with rolling history, live **Current / Avg / Min / Max** statistics, dashed baseline reference curves, `10s / 20s / 40s` time windows, hover crosshairs, pause/freeze, and one-click **PNG** export.
 - **HD Scene Video Recording (`⏺ Record Scene`)**: Record the live 3D WebGL simulation (including `🚗 Car POV`, `✈ Drone POV`, floating dBm tags, RF colorbar, and live telemetry caption—or the `2D Map`) directly to a downloadable **MP4 / WebM** video file with zero external plugins.
+- **Full-Screen Studio & Edge-to-Edge Full-Scene Mode (`⛶ Full Screen` / `⛶ Full Scene` / `F`)**: Launch the entire dashboard in native full-screen mode (`⛶ Full Screen` in the top bar or press `F`), or expand the 3D/2D simulation viewport edge-to-edge across `100%` of the display (`⛶ Full Scene` in the viewport) for immersive presentations.
 
 ---
 
@@ -116,3 +117,4 @@ Then open **http://127.0.0.1:8000/** in Chrome, Safari, Firefox, or Edge.
 | **Fly Selected UAV** | `W A S D` / Arrows • `Q`/`E` altitude (`2–46m`) • Drag | — | `W A S D` (camera-aligned) • `Q`/`E` altitude | `W A S D` / Arrows • Drag |
 | **Inspect Value Charts** | Click any value or inline chart icon (`📈`) in either sidebar • Drag popup • `10s/20s/40s` • `📸` PNG | Same | Same | Same |
 | **Record Scene Video** | `⏺ Record Scene` (top bar) or `⏺ Rec` (camera bar) • Auto-downloads MP4/WebM | Records Driver POV + V2X HUD | Records Drone FPV + Aerospace HUD | `⏺ Record Scene` (top bar) |
+| **Full-Screen Mode** | `⛶ Full Screen` (top bar / `F` key) or `⛶ Full Scene` (edge-to-edge 3D/2D) • `Esc` to exit | Edge-to-edge Driver POV | Edge-to-edge Drone FPV | `⛶ Full Screen` / `⛶ Full Scene` |

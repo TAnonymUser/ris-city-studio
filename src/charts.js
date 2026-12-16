@@ -1,5 +1,5 @@
-import { NOISE_FLOOR_DBM } from './physics.js?v=6';
-import { phaseToColor } from './renderer2d.js?v=6';
+import { NOISE_FLOOR_DBM } from './physics.js?v=7';
+import { phaseToColor } from './renderer2d.js?v=7';
 
 export function drawPhaseStrip(canvas, theta, isOff) {
   const ctx = canvas.getContext('2d');

@@ -1,4 +1,4 @@
-import { WORLD_W, WORLD_H, MATERIALS, getRoadBounds, roadsCross } from './scenarios.js?v=6';
+import { WORLD_W, WORLD_H, MATERIALS, getRoadBounds, roadsCross } from './scenarios.js?v=7';
 
 // Shared 256-entry Inferno/Plasma RF power colormap LUT (RGBA)
 export const COLORMAP_LUT = (() => {

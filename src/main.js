@@ -12,7 +12,7 @@ import {
   makeRis,
   makeUav,
   makeReceiver
-} from './scenarios.js?v=6';
+} from './scenarios.js?v=7';
 import {
   ELEMENT_PRESETS,
   evaluateSystem,
@@ -20,10 +20,10 @@ import {
   computeRisPolarPattern,
   computeHeatmapGrid,
   evaluatePointDbm
-} from './physics.js?v=6';
-import { SimRenderer2D } from './renderer2d.js?v=6';
-import { SimRenderer3D } from './renderer3d.js?v=6';
-import { drawPhaseStrip, drawFadingChart, drawThroughputBars, drawValueMetricChart } from './charts.js?v=6';
+} from './physics.js?v=7';
+import { SimRenderer2D } from './renderer2d.js?v=7';
+import { SimRenderer3D } from './renderer3d.js?v=7';
+import { drawPhaseStrip, drawFadingChart, drawThroughputBars, drawValueMetricChart } from './charts.js?v=7';
 import {
   buildTrafficNetwork,
   updateTrafficLights,
@@ -37,7 +37,7 @@ import {
   checkPersonCollision,
   chooseClearPersonHeading,
   stepPersonWalking
-} from './traffic.js?v=6';
+} from './traffic.js?v=7';
 import {
   WEATHER_PRESETS,
   createWeatherState,
@@ -46,7 +46,7 @@ import {
   sweepUavMove,
   stepUavAerodynamics,
   WeatherParticles
-} from './weather.js?v=6';
+} from './weather.js?v=7';
 
 // --- DOM Elements ---
 const simCanvas = document.getElementById('simCanvas');
@@ -156,6 +156,12 @@ const recordBtnLabel = document.getElementById('recordBtnLabel');
 const btnCamRecord = document.getElementById('btnCamRecord');
 const recordToast = document.getElementById('recordToast');
 const canvasStageEl = document.getElementById('canvasStage');
+const appShellEl = document.querySelector('.app-shell');
+const btnFullscreen = document.getElementById('btnFullscreen');
+const fullscreenIcon = document.getElementById('fullscreenIcon');
+const fullscreenBtnLabel = document.getElementById('fullscreenBtnLabel');
+const btnCamFullscreen = document.getElementById('btnCamFullscreen');
+const btnStageFullscreen = document.getElementById('btnStageFullscreen');
 
 const valueChartPopup = document.getElementById('valueChartPopup');
 const vcpDragHandle = document.getElementById('vcpDragHandle');
@@ -1360,6 +1366,10 @@ camToolbar3D.addEventListener('click', (e) => {
     toggleSceneRecording();
     return;
   }
+  if (btn.id === 'btnCamFullscreen') {
+    toggleSceneFullscreen();
+    return;
+  }
   if (btn.id === 'btnAutoOrbit') {
     renderer3D.camera.mode = 'orbit';
     renderer3D.camera.autoOrbit = !renderer3D.camera.autoOrbit;
@@ -1481,8 +1491,17 @@ window.addEventListener('keydown', (e) => {
       closeValueChart();
       return;
     }
+    if (fullscreenState.sceneOnly) {
+      exitAllFullscreen();
+      return;
+    }
   }
   const k = e.key.toLowerCase();
+  if (k === 'f' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    e.preventDefault();
+    toggleStudioFullscreen();
+    return;
+  }
   if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'q', 'e'].includes(k)) {
     e.preventDefault();
     keysHeld.add(k);
@@ -3083,6 +3102,145 @@ function compositeAndStepRecording(now, tel) {
 if (btnRecordScene) {
   btnRecordScene.addEventListener('click', toggleSceneRecording);
 }
+
+// =====================================================================
+// FULL-SCREEN STUDIO & EDGE-TO-EDGE FULL-SCENE MODE
+// =====================================================================
+const fullscreenState = {
+  sceneOnly: false,
+  requestedNativeForScene: false
+};
+
+function getNativeFullscreenEl() {
+  return document.fullscreenElement || document.webkitFullscreenElement || null;
+}
+
+function requestNativeFullscreen(targetEl) {
+  const el = targetEl || document.documentElement;
+  if (!el) return;
+  try {
+    const fn = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (fn) {
+      const res = fn.call(el);
+      if (res && typeof res.catch === 'function') res.catch(() => {});
+    }
+  } catch (_) {
+    // Fallback handled gracefully by CSS scene-fullscreen
+  }
+}
+
+function exitNativeFullscreen() {
+  try {
+    const fn = document.exitFullscreen || document.webkitExitFullscreen;
+    if (fn && getNativeFullscreenEl()) {
+      const res = fn.call(document);
+      if (res && typeof res.catch === 'function') res.catch(() => {});
+    }
+  } catch (_) {
+    // ignore
+  }
+}
+
+function scheduleFullscreenCanvasResize() {
+  renderer2D.resize();
+  renderer3D.resize();
+  heatmapDirty = true;
+  setTimeout(() => {
+    renderer2D.resize();
+    renderer3D.resize();
+  }, 120);
+}
+
+function syncFullscreenButtonsUI() {
+  const isNativeFs = Boolean(getNativeFullscreenEl());
+  const isSceneFs = fullscreenState.sceneOnly;
+  const anyFs = isNativeFs || isSceneFs;
+
+  if (appShellEl) {
+    appShellEl.classList.toggle('scene-fullscreen', isSceneFs);
+  }
+  if (btnFullscreen) {
+    btnFullscreen.classList.toggle('active', anyFs);
+  }
+  if (fullscreenIcon) {
+    fullscreenIcon.textContent = anyFs ? '🗗' : '⛶';
+  }
+  if (fullscreenBtnLabel) {
+    fullscreenBtnLabel.textContent = anyFs ? 'Exit Full Screen' : 'Full Screen';
+  }
+  if (btnCamFullscreen) {
+    btnCamFullscreen.classList.toggle('active', isSceneFs);
+    btnCamFullscreen.textContent = isSceneFs ? '🗗 Exit Full Scene' : '⛶ Full Scene';
+  }
+  if (btnStageFullscreen) {
+    btnStageFullscreen.classList.toggle('active', isSceneFs);
+    btnStageFullscreen.textContent = isSceneFs ? '🗗 Exit Full Screen' : '⛶ Full Scene';
+  }
+}
+
+function toggleStudioFullscreen() {
+  const isNativeFs = Boolean(getNativeFullscreenEl());
+  if (isNativeFs || fullscreenState.sceneOnly) {
+    exitAllFullscreen();
+    return;
+  }
+  const target = document.documentElement;
+  const canNative = Boolean(target && (target.requestFullscreen || target.webkitRequestFullscreen));
+  if (canNative) {
+    requestNativeFullscreen(target);
+  } else {
+    // Fallback if browser/iframe disables native Fullscreen API
+    fullscreenState.sceneOnly = true;
+  }
+  syncFullscreenButtonsUI();
+  scheduleFullscreenCanvasResize();
+}
+
+function toggleSceneFullscreen() {
+  if (fullscreenState.sceneOnly) {
+    exitAllFullscreen();
+    return;
+  }
+  fullscreenState.sceneOnly = true;
+  if (!getNativeFullscreenEl()) {
+    fullscreenState.requestedNativeForScene = true;
+    requestNativeFullscreen(document.documentElement);
+  } else {
+    fullscreenState.requestedNativeForScene = false;
+  }
+  syncFullscreenButtonsUI();
+  scheduleFullscreenCanvasResize();
+}
+
+function exitAllFullscreen() {
+  fullscreenState.sceneOnly = false;
+  fullscreenState.requestedNativeForScene = false;
+  if (getNativeFullscreenEl()) {
+    exitNativeFullscreen();
+  }
+  syncFullscreenButtonsUI();
+  scheduleFullscreenCanvasResize();
+}
+
+function onNativeFullscreenChange() {
+  const isNativeFs = Boolean(getNativeFullscreenEl());
+  if (!isNativeFs && fullscreenState.requestedNativeForScene) {
+    // User pressed Esc to leave native OS fullscreen -> restore sidebars too
+    fullscreenState.sceneOnly = false;
+    fullscreenState.requestedNativeForScene = false;
+  }
+  syncFullscreenButtonsUI();
+  scheduleFullscreenCanvasResize();
+}
+
+if (btnFullscreen) {
+  btnFullscreen.addEventListener('click', toggleStudioFullscreen);
+}
+if (btnStageFullscreen) {
+  btnStageFullscreen.addEventListener('click', toggleSceneFullscreen);
+}
+document.addEventListener('fullscreenchange', onNativeFullscreenChange);
+document.addEventListener('webkitfullscreenchange', onNativeFullscreenChange);
 
 // --- Boot ---
 window.addEventListener('resize', () => {

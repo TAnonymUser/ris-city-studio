@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>RIS City Studio — 3D Smart-City Multi-RIS, UAV &amp; Mobility Simulator</title>
-  <link rel="stylesheet" href="style.css?v=6" />
+  <link rel="stylesheet" href="style.css?v=7" />
 </head>
 <body>
   <div class="app-shell">
@@ -76,6 +76,11 @@
         <button id="btnRecordScene" class="btn btn-record" title="Record live 3D/2D simulation scene to a video file (MP4 / WebM)">
           <span class="rec-dot" id="recordDot"></span>
           <span id="recordBtnLabel">Record Scene</span>
+        </button>
+
+        <button id="btnFullscreen" class="btn btn-fullscreen" title="Toggle Full-Screen Studio Mode (Shortcut: F)">
+          <span id="fullscreenIcon">⛶</span>
+          <span id="fullscreenBtnLabel">Full Screen</span>
         </button>
       </div>
     </header>
@@ -437,6 +442,7 @@
             <button class="cam-btn" id="btnAutoOrbit">↻ Orbit</button>
             <span class="cam-sep"></span>
             <button class="cam-btn cam-btn-rec" id="btnCamRecord" title="Record live 3D/2D scene video">⏺ Rec</button>
+            <button class="cam-btn cam-btn-fs" id="btnCamFullscreen" title="Expand 3D/2D scene to edge-to-edge Full Screen">⛶ Full Scene</button>
           </div>
 
           <!-- Floating Scene Recording Status / Download Toast -->
@@ -465,6 +471,11 @@
           <div class="probe-readout" id="probeReadout">
             Hover city streets to inspect local RF signal strength
           </div>
+
+          <!-- Floating Scene Full-Screen Toggle (works in both 3D View & 2D Map) -->
+          <button type="button" class="stage-fs-btn" id="btnStageFullscreen" title="Expand simulation scene to Full Screen (Esc to exit)">
+            ⛶ Full Scene
+          </button>
         </div>
       </section>
 
@@ -566,6 +577,6 @@
     </div>
   </div>
 
-  <script type="module" src="src/main.js?v=6"></script>
+  <script type="module" src="src/main.js?v=7"></script>
 </body>
 </html>
