@@ -76,14 +76,14 @@ ris-city-studio/
 ├── assets/
 │   └── preview.jpg     # Simulation preview banner
 └── src/
-    ├── main.js         # App state, 2D/3D map builder tools, keyboard/mouse controls
+    ├── main.js         # App state, 2D/3D map builder tools, per-value live charts, HD scene video recorder & controls
     ├── physics.js      # TX beamforming, 3D blockage, multipath fading, multi-RIS optimization & heatmap
     ├── scenarios.js    # Preset urban districts, blank map builder, custom road helpers & random city
     ├── traffic.js      # Dynamic intersection graph, 4-way traffic lights, right-hand lanes, sidewalk/crosswalk pedestrian routing & obstacle avoidance
     ├── weather.js      # Wind turbulence, 3D UAV aerodynamics, building/tree collision halting & RF rain/snow fade
     ├── renderer3d.js   # Zero-dependency WebGL 3D renderer, Car Driver POV HUD & Drone FPV HUD
     ├── renderer2d.js   # Synchronized 2D top-down urban map & custom city editor
-    └── charts.js       # Phase profile strip, live fading waveform & throughput bar charts
+    └── charts.js       # Phase profile strip, live fading waveform, throughput bars & per-value interactive time-series charts
 ```
 
 ---
@@ -114,3 +114,5 @@ Then open **http://127.0.0.1:8000/** in Chrome, Safari, Firefox, or Edge.
 | **Custom Map Builder** | `📐 Blank Map` • Drag `🛣 Road` & `🏢 Building` • Click `🌳 Tree` • Click `🗑 Erase` | — | — | `📐 Blank Map` • Drag `🛣 Road` & `🏢 Building` • Click `🌳 Tree` • `🗑 Erase` / Right-click |
 | **Move Selected Car / Person** | `W A S D` / Arrows • D-Pad • Drag • `Alt+Click` target | `W`/`S` drive/reverse • `A`/`D` steer (or Auto-Drive) | `W A S D` / Arrows (when selected) | `W A S D` / Arrows • Drag • `Alt+Click` target |
 | **Fly Selected UAV** | `W A S D` / Arrows • `Q`/`E` altitude (`2–46m`) • Drag | — | `W A S D` (camera-aligned) • `Q`/`E` altitude | `W A S D` / Arrows • Drag |
+| **Inspect Value Charts** | Click any value or inline chart icon (`📈`) in either sidebar • Drag popup • `10s/20s/40s` • `📸` PNG | Same | Same | Same |
+| **Record Scene Video** | `⏺ Record Scene` (top bar) or `⏺ Rec` (camera bar) • Auto-downloads MP4/WebM | Records Driver POV + V2X HUD | Records Drone FPV + Aerospace HUD | `⏺ Record Scene` (top bar) |
