@@ -59,7 +59,11 @@ It models multi-transmitter, multi-RIS, and aerial drone (**UAV**) links serving
 ### 4. Weather & Aerodynamics Physics
 - 5 weather presets (**Clear**, **Windy**, **Rain**, **Snow**, **Storm**) plus custom **Wind Speed (`0–22 m/s`)**, **Wind Direction (`0°–360°`)**, and **Precipitation Intensity (`0–100%`)** controls.
 - **Drone Aerodynamics**: Altitude wind-shear, turbulent gusts, rain/snow drag, downwind hover drift, and visible 3D pitch & roll banking.
-- **RF Weather Impact**: Frequency-dependent rain/snow atmospheric attenuation (severe at 28 GHz mmWave), wet foliage loss, wind-driven Doppler increase, and wind-induced **UAV beam-pointing jitter loss**.
+- **Wind-Induced RF Impact**: Frequency-dependent rain/snow atmospheric attenuation (severe at 28 GHz mmWave), wet foliage loss, wind-driven Doppler increase, and wind-induced **UAV beam-pointing jitter loss**.
+
+### 5. Per-Value Interactive Live Charts & HD Scene Video Recording
+- **Click-Any-Value Live Chart Inspector**: Every displayed telemetry metric and physics parameter across the dashboard features an inline chart option—clicking any value (or its chart icon) opens a draggable real-time oscilloscope chart pre-populated with rolling history, live **Current / Avg / Min / Max** statistics, dashed baseline reference curves, `10s / 20s / 40s` time windows, hover crosshairs, pause/freeze, and one-click **PNG** export.
+- **HD Scene Video Recording (`⏺ Record Scene`)**: Record the live 3D WebGL simulation (including `🚗 Car POV`, `✈ Drone POV`, floating dBm tags, RF colorbar, and live telemetry caption—or the `2D Map`) directly to a downloadable **MP4 / WebM** video file with zero external plugins.
 
 ---
 

@@ -12,7 +12,7 @@ import {
   makeRis,
   makeUav,
   makeReceiver
-} from './scenarios.js?v=5';
+} from './scenarios.js?v=6';
 import {
   ELEMENT_PRESETS,
   evaluateSystem,
@@ -20,10 +20,10 @@ import {
   computeRisPolarPattern,
   computeHeatmapGrid,
   evaluatePointDbm
-} from './physics.js?v=5';
-import { SimRenderer2D } from './renderer2d.js?v=5';
-import { SimRenderer3D } from './renderer3d.js?v=5';
-import { drawPhaseStrip, drawFadingChart, drawThroughputBars } from './charts.js?v=5';
+} from './physics.js?v=6';
+import { SimRenderer2D } from './renderer2d.js?v=6';
+import { SimRenderer3D } from './renderer3d.js?v=6';
+import { drawPhaseStrip, drawFadingChart, drawThroughputBars, drawValueMetricChart } from './charts.js?v=6';
 import {
   buildTrafficNetwork,
   updateTrafficLights,
@@ -37,7 +37,7 @@ import {
   checkPersonCollision,
   chooseClearPersonHeading,
   stepPersonWalking
-} from './traffic.js?v=5';
+} from './traffic.js?v=6';
 import {
   WEATHER_PRESETS,
   createWeatherState,
@@ -46,7 +46,7 @@ import {
   sweepUavMove,
   stepUavAerodynamics,
   WeatherParticles
-} from './weather.js?v=5';
+} from './weather.js?v=6';
 
 // --- DOM Elements ---
 const simCanvas = document.getElementById('simCanvas');
@@ -150,6 +150,31 @@ const activeSummary = document.getElementById('activeSummary');
 const rxCardsContainer = document.getElementById('rxCardsContainer');
 const fadingChartCanvas = document.getElementById('fadingChart');
 const barChartCanvas = document.getElementById('barChart');
+
+const btnRecordScene = document.getElementById('btnRecordScene');
+const recordBtnLabel = document.getElementById('recordBtnLabel');
+const btnCamRecord = document.getElementById('btnCamRecord');
+const recordToast = document.getElementById('recordToast');
+const canvasStageEl = document.getElementById('canvasStage');
+
+const valueChartPopup = document.getElementById('valueChartPopup');
+const vcpDragHandle = document.getElementById('vcpDragHandle');
+const vcpDot = document.getElementById('vcpDot');
+const vcpTitle = document.getElementById('vcpTitle');
+const vcpLiveBadge = document.getElementById('vcpLiveBadge');
+const vcpSpanGroup = document.getElementById('vcpSpanGroup');
+const vcpPauseBtn = document.getElementById('vcpPauseBtn');
+const vcpPngBtn = document.getElementById('vcpPngBtn');
+const vcpCloseBtn = document.getElementById('vcpCloseBtn');
+const vcpCurVal = document.getElementById('vcpCurVal');
+const vcpAvgVal = document.getElementById('vcpAvgVal');
+const vcpMinVal = document.getElementById('vcpMinVal');
+const vcpMaxVal = document.getElementById('vcpMaxVal');
+const vcpRefBox = document.getElementById('vcpRefBox');
+const vcpRefLbl = document.getElementById('vcpRefLbl');
+const vcpRefVal = document.getElementById('vcpRefVal');
+const vcpLegendNote = document.getElementById('vcpLegendNote');
+const valueChartCanvas = document.getElementById('valueChartCanvas');
 
 // --- State ---
 let world = getScenario('downtown');
@@ -686,6 +711,7 @@ function rebuildEntityChipsAndInspector() {
       sel.speed = Number(e.target.value);
       document.getElementById('inspSpeedVal').textContent = `${sel.speed.toFixed(1)} m/s`;
     });
+    attachValueChartTrigger(document.getElementById('inspSpeedVal'), `rx:speed:${sel.id}`);
     const carPovBtn = document.getElementById('inspCarPov');
     if (carPovBtn) {
       carPovBtn.addEventListener('click', () => enterCarPov(sel.id));
@@ -792,6 +818,7 @@ function rebuildEntityChipsAndInspector() {
       enterDronePov(sel.id);
     });
     document.getElementById('inspDelete').addEventListener('click', () => deleteEntity(sel));
+    attachValueChartTrigger(document.getElementById('inspAltVal'), `ent:uavZ:${sel.id}`);
   } else if (sel.kind === 'ris') {
     selectedBadgeEl.textContent = 'RIS PANEL';
     let deg = Math.round(((sel.angle * 180) / Math.PI) % 360);
@@ -835,6 +862,8 @@ function rebuildEntityChipsAndInspector() {
       heatmapDirty = true;
     });
     document.getElementById('inspDelete').addEventListener('click', () => deleteEntity(sel));
+    attachValueChartTrigger(document.getElementById('inspRisDeg'), `ent:risDeg:${sel.id}`);
+    attachValueChartTrigger(document.getElementById('inspRisZVal'), `ent:risZ:${sel.id}`);
   } else if (sel.kind === 'tx') {
     selectedBadgeEl.textContent = 'BASE STATION';
     let txDeg = Math.round((((sel.angle != null ? sel.angle : 0.73) * 180) / Math.PI) % 360);
@@ -892,8 +921,12 @@ function rebuildEntityChipsAndInspector() {
     });
     const delBtn = document.getElementById('inspDelete');
     if (delBtn) delBtn.addEventListener('click', () => deleteEntity(sel));
+    attachValueChartTrigger(document.getElementById('inspTxZVal'), `ent:txZ:${sel.id}`);
+    attachValueChartTrigger(document.getElementById('inspTxAngVal'), `ent:txDeg:${sel.id}`);
+    attachValueChartTrigger(document.getElementById('inspTxOffVal'), `ent:txOff:${sel.id}`);
   }
 
+  syncActiveChartHighlights();
   updateHintAndBanner();
 }
 
@@ -908,6 +941,9 @@ function deleteEntity(ent) {
     world.transmitters = world.transmitters.filter((t) => t.id !== ent.id);
   }
   uiState.selectedId = world.receivers[0] ? world.receivers[0].id : null;
+  if (valueChartState.activeKey && valueChartState.activeKey.endsWith(`:${ent.id}`)) {
+    openValueChart('net:sumRate');
+  }
   updateCountsUI();
   rebuildEntityChipsAndInspector();
   rebuildRxCards();
@@ -932,15 +968,27 @@ function rebuildRxCards() {
         <span class="status-pill" data-field="status">RIS-ASSISTED</span>
       </div>
       <div class="metrics-grid">
-        <div class="metric"><span class="metric-label">Rx Power</span><span class="metric-val mono" data-field="power">--</span></div>
-        <div class="metric"><span class="metric-label">SNR</span><span class="metric-val mono" data-field="snr">--</span></div>
-        <div class="metric"><span class="metric-label">Data Rate</span><span class="metric-val mono" data-field="rate">--</span></div>
-        <div class="metric"><span class="metric-label">RIS Gain</span><span class="metric-val mono" data-field="gain">--</span></div>
+        <div class="metric metric-clickable" data-tile="power">
+          <span class="metric-label">Rx Power</span>
+          <div class="metric-val-row"><span class="metric-val mono" data-field="power">--</span></div>
+        </div>
+        <div class="metric metric-clickable" data-tile="snr">
+          <span class="metric-label">SNR</span>
+          <div class="metric-val-row"><span class="metric-val mono" data-field="snr">--</span></div>
+        </div>
+        <div class="metric metric-clickable" data-tile="rate">
+          <span class="metric-label">Data Rate</span>
+          <div class="metric-val-row"><span class="metric-val mono" data-field="rate">--</span></div>
+        </div>
+        <div class="metric metric-clickable" data-tile="gain">
+          <span class="metric-label">RIS Gain</span>
+          <div class="metric-val-row"><span class="metric-val mono" data-field="gain">--</span></div>
+        </div>
       </div>
       <div class="channel-breakdown">
-        <span>Direct: <strong class="mono" data-field="direct">--</strong></span>
-        <span>RIS: <strong class="mono" data-field="ris">--</strong></span>
-        <span>Paths: <strong class="mono" data-field="paths">--</strong></span>
+        <span class="val-with-chart">Direct: <strong class="mono" data-field="direct">--</strong></span>
+        <span class="val-with-chart">RIS: <strong class="mono" data-field="ris">--</strong></span>
+        <span class="val-with-chart">Paths: <strong class="mono" data-field="paths">--</strong></span>
       </div>
     `;
     card.addEventListener('click', () => {
@@ -954,7 +1002,7 @@ function rebuildRxCards() {
     });
     rxCardsContainer.appendChild(card);
 
-    rxCardRefs.set(rx.id, {
+    const refs = {
       status: card.querySelector('[data-field="status"]'),
       power: card.querySelector('[data-field="power"]'),
       snr: card.querySelector('[data-field="snr"]'),
@@ -963,8 +1011,18 @@ function rebuildRxCards() {
       direct: card.querySelector('[data-field="direct"]'),
       ris: card.querySelector('[data-field="ris"]'),
       paths: card.querySelector('[data-field="paths"]')
-    });
+    };
+    rxCardRefs.set(rx.id, refs);
+
+    attachValueChartTrigger(refs.power, `rx:power:${rx.id}`, { noWrap: true, tileEl: card.querySelector('[data-tile="power"]'), selectEntityId: rx.id });
+    attachValueChartTrigger(refs.snr, `rx:snr:${rx.id}`, { noWrap: true, tileEl: card.querySelector('[data-tile="snr"]'), selectEntityId: rx.id });
+    attachValueChartTrigger(refs.rate, `rx:rate:${rx.id}`, { noWrap: true, tileEl: card.querySelector('[data-tile="rate"]'), selectEntityId: rx.id });
+    attachValueChartTrigger(refs.gain, `rx:gain:${rx.id}`, { noWrap: true, tileEl: card.querySelector('[data-tile="gain"]'), selectEntityId: rx.id });
+    attachValueChartTrigger(refs.direct, `rx:direct:${rx.id}`, { noWrap: true, xs: true, selectEntityId: rx.id });
+    attachValueChartTrigger(refs.ris, `rx:ris:${rx.id}`, { noWrap: true, xs: true, selectEntityId: rx.id });
+    attachValueChartTrigger(refs.paths, `rx:paths:${rx.id}`, { noWrap: true, xs: true, selectEntityId: rx.id });
   }
+  syncActiveChartHighlights();
 }
 
 // --- Deploy New Entities ---
@@ -1030,6 +1088,16 @@ function loadWorld(newWorld) {
   buildTrafficNetwork(world);
   uiState.selectedId = world.receivers[0] ? world.receivers[0].id : null;
   fadingHistory.length = 0;
+  metricHistory.length = 0;
+  if (valueChartState.activeKey && (valueChartState.activeKey.startsWith('rx:') || valueChartState.activeKey.startsWith('ent:'))) {
+    const parts = valueChartState.activeKey.split(':');
+    const subMetric = parts[1];
+    if (valueChartState.activeKey.startsWith('rx:') && world.receivers[0]) {
+      valueChartState.activeKey = `rx:${subMetric}:${world.receivers[0].id}`;
+    } else {
+      valueChartState.activeKey = 'net:sumRate';
+    }
+  }
 
   if (world.isBlankMap) {
     if (uiState.toolMode !== 'addRoad') setToolMode('addRoad');
@@ -1288,6 +1356,10 @@ precipSlider.addEventListener('input', (e) => {
 camToolbar3D.addEventListener('click', (e) => {
   const btn = e.target.closest('.cam-btn');
   if (!btn) return;
+  if (btn.id === 'btnCamRecord') {
+    toggleSceneRecording();
+    return;
+  }
   if (btn.id === 'btnAutoOrbit') {
     renderer3D.camera.mode = 'orbit';
     renderer3D.camera.autoOrbit = !renderer3D.camera.autoOrbit;
@@ -1400,9 +1472,15 @@ chkBeamPattern.addEventListener('change', (e) => { params.showBeamPattern = e.ta
 // --- Keyboard Movement Controls (WASD / Arrows / Q-E altitude) ---
 window.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
-  if (e.key === 'Escape' && uiState.toolMode) {
-    setToolMode(null);
-    return;
+  if (e.key === 'Escape') {
+    if (uiState.toolMode) {
+      setToolMode(null);
+      return;
+    }
+    if (valueChartState.activeKey) {
+      closeValueChart();
+      return;
+    }
   }
   const k = e.key.toLowerCase();
   if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'q', 'e'].includes(k)) {
@@ -2072,7 +2150,7 @@ function updateTelemetryUI(tel) {
   }
 
   sumRateVal.innerHTML = `${tel.sumRateMbps.toFixed(1)} <small>Mbps</small>`;
-  sumRateBase.textContent = `No-RIS Baseline: ${tel.baseSumRateMbps.toFixed(1)} Mbps`;
+  sumRateBase.textContent = `Baseline: ${tel.baseSumRateMbps.toFixed(1)} Mbps`;
   const ratio = tel.baseSumRateMbps > 0.5 ? tel.sumRateMbps / tel.baseSumRateMbps : tel.sumRateMbps > 1 ? 10 : 1;
   sumGainBadge.textContent = `${ratio.toFixed(1)}× Rate`;
 
@@ -2089,7 +2167,11 @@ function updateTelemetryUI(tel) {
     ref.rate.textContent = `${res.rateMbps.toFixed(1)} Mbps`;
     const gSign = res.gainDb >= 0 ? '+' : '';
     ref.gain.textContent = `${gSign}${res.gainDb.toFixed(1)} dB`;
-    ref.gain.className = 'metric-val mono ' + (res.gainDb > 0.5 ? 'gain-pos' : res.gainDb < -0.5 ? 'gain-neg' : 'gain-zero');
+    const isGainActive = valueChartState.activeKey === `rx:gain:${res.rx.id}`;
+    ref.gain.className =
+      'metric-val mono chartable-value ' +
+      (res.gainDb > 0.5 ? 'gain-pos' : res.gainDb < -0.5 ? 'gain-neg' : 'gain-zero') +
+      (isGainActive ? ' active-chart-val' : '');
     ref.direct.textContent = `${res.directDbm.toFixed(0)} dBm`;
     ref.ris.textContent = res.risOnlyDbm > -140 ? `${res.risOnlyDbm.toFixed(0)} dBm` : '—';
     ref.paths.textContent = `${res.numPaths}`;
@@ -2156,7 +2238,7 @@ function tick(now) {
     lastHeatmapTime = now;
   }
 
-  // Record fading history (~16 Hz)
+  // Record fading & full per-value metric history (~16.6 Hz)
   if (now - lastHistoryPush >= 60) {
     const snap = {};
     for (const res of lastTelemetry.rxResults) {
@@ -2164,6 +2246,7 @@ function tick(now) {
     }
     fadingHistory.push(snap);
     if (fadingHistory.length > HISTORY_LEN) fadingHistory.shift();
+    pushMetricSnapshot(lastTelemetry);
     lastHistoryPush = now;
   }
 
@@ -2172,6 +2255,11 @@ function tick(now) {
     renderer3D.render(world, params, lastTelemetry, lastHeatmap, lastPolarPatterns, uiState, weatherParticles, dt);
   } else {
     renderer2D.render(world, params, lastTelemetry, lastHeatmap, lastPolarPatterns, uiState, weatherParticles);
+  }
+
+  // Composite live frame if scene video recording is active
+  if (sceneRecorder.active) {
+    compositeAndStepRecording(now, lastTelemetry);
   }
 
   // Pick RIS theta to display on phase profile strip (prefer selected RIS/RIS-UAV, else first RIS)
@@ -2186,8 +2274,814 @@ function tick(now) {
   drawFadingChart(fadingChartCanvas, fadingHistory, world.receivers);
   drawThroughputBars(barChartCanvas, lastTelemetry);
   updateTelemetryUI(lastTelemetry);
+  renderActiveValueChart();
 
   requestAnimationFrame(tick);
+}
+
+// =====================================================================
+// PER-VALUE INTERACTIVE LIVE CHART SYSTEM
+// =====================================================================
+const MAX_METRIC_HISTORY = 720; // ~43s rolling buffer at 16.6 Hz
+const metricHistory = [];
+
+const CHART_ICON_SVG =
+  '<svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+  '<polyline points="1.5,10.5 4.8,6.8 8.0,8.6 12.4,3.2"/>' +
+  '<polyline points="9.3,3.2 12.4,3.2 12.4,6.3"/>' +
+  '</svg>';
+
+const valueChartState = {
+  activeKey: null,
+  windowSec: 20,
+  paused: false,
+  frozenPoints: null,
+  hoverNormX: null,
+  dragOffset: null
+};
+
+function pushMetricSnapshot(tel) {
+  if (!tel) return;
+  const avgGain = tel.rxResults.length > 0
+    ? tel.rxResults.reduce((s, r) => s + r.gainDb, 0) / tel.rxResults.length
+    : 0;
+  const ratio = tel.baseSumRateMbps > 0.5
+    ? tel.sumRateMbps / tel.baseSumRateMbps
+    : tel.sumRateMbps > 1 ? 10 : 1;
+
+  const rxSnap = {};
+  for (const res of tel.rxResults) {
+    rxSnap[res.rx.id] = {
+      power: res.totalDbm,
+      basePower: res.directDbm,
+      snr: res.snrDb,
+      rate: res.rateMbps,
+      baseRate: res.baseRateMbps,
+      gain: res.gainDb,
+      direct: res.directDbm,
+      ris: res.risOnlyDbm > -140 ? res.risOnlyDbm : -118,
+      paths: res.numPaths,
+      actualSpeed: res.rx.currentSpeed != null ? res.rx.currentSpeed : res.rx.speed,
+      targetSpeed: res.rx.speed || 0
+    };
+  }
+
+  const entSnap = {};
+  for (const u of world.uavs) {
+    entSnap[u.id] = { z: u.z };
+  }
+  for (const r of world.rises) {
+    let deg = Math.round(((r.angle * 180) / Math.PI) % 360);
+    if (deg < 0) deg += 360;
+    entSnap[r.id] = { deg, z: r.z };
+  }
+  for (const tx of world.transmitters) {
+    let deg = Math.round((((tx.angle != null ? tx.angle : 0.73) * 180) / Math.PI) % 360);
+    if (deg < 0) deg += 360;
+    entSnap[tx.id] = { z: tx.z, deg, off: tx.powerOffsetDb || 0 };
+  }
+
+  metricHistory.push({
+    t: params.animTime,
+    sumRate: tel.sumRateMbps,
+    baseSumRate: tel.baseSumRateMbps,
+    rateRatio: ratio,
+    avgGain,
+    windSpeed: params.weather.windSpeed,
+    windDir: params.weather.windAngleDeg,
+    precip: Math.round((params.weather.precip || 0) * 100),
+    atmFade: tel.weatherInfo ? tel.weatherInfo.attenPer100mDb : 0,
+    uavJitter: tel.weatherInfo ? -tel.weatherInfo.maxUavJitterDb : 0,
+    txSector: Number(txSectorSlider ? txSectorSlider.value : 42),
+    beamSplit: Math.round(((tel.effectiveSplit != null ? tel.effectiveSplit : params.splitRatio) || 0.5) * 100),
+    elementsN: ELEMENT_PRESETS[params.elementPresetIdx].n,
+    quantBits: params.quantBits === 0 ? 8 : params.quantBits,
+    freqGhz: params.freqGhz,
+    txPower: params.txPowerDbm,
+    fadingPct: Math.round(params.fadingIntensity * 100),
+    bldgHeight: uiState.buildHeight || 22,
+    rx: rxSnap,
+    ent: entSnap
+  });
+
+  if (metricHistory.length > MAX_METRIC_HISTORY) {
+    metricHistory.shift();
+  }
+}
+
+function resolveMetricSpec(key) {
+  if (!key) return null;
+  const STATIC = {
+    'net:sumRate': {
+      title: 'Network — Total Sum-Rate', unit: 'Mbps', color: '#38bdf8', decimals: 1, minSpan: 35, clampMin: 0,
+      refLabel: 'No-RIS Base', extract: (s) => ({ val: s.sumRate, base: s.baseSumRate })
+    },
+    'net:baseSumRate': {
+      title: 'Network — No-RIS Baseline Sum-Rate', unit: 'Mbps', color: '#94a3b8', decimals: 1, minSpan: 35, clampMin: 0,
+      refLabel: 'Active RIS', extract: (s) => ({ val: s.baseSumRate, base: s.sumRate })
+    },
+    'net:rateRatio': {
+      title: 'Network — Throughput Gain Multiplier', unit: '×', color: '#34d399', decimals: 2, minSpan: 0.8, clampMin: 0,
+      refLabel: '1.0× Parity', extract: (s) => ({ val: s.rateRatio, base: 1.0 })
+    },
+    'net:avgGain': {
+      title: 'Network — Average RIS Gain', unit: 'dB', color: '#38bdf8', decimals: 1, minSpan: 8,
+      refLabel: '0 dB Ref', extract: (s) => ({ val: s.avgGain, base: 0 })
+    },
+    'wx:windSpeed': {
+      title: 'Weather — Wind Speed (Air Gusts)', unit: 'm/s', color: '#a78bfa', decimals: 1, minSpan: 6, clampMin: 0,
+      extract: (s) => ({ val: s.windSpeed })
+    },
+    'wx:windDir': {
+      title: 'Weather — Wind Azimuth Direction', unit: '°', color: '#a78bfa', decimals: 0, minSpan: 45, clampMin: 0, clampMax: 360,
+      extract: (s) => ({ val: s.windDir })
+    },
+    'wx:precip': {
+      title: 'Weather — Rain / Snow Intensity', unit: '%', color: '#60a5fa', decimals: 0, minSpan: 20, clampMin: 0, clampMax: 100,
+      extract: (s) => ({ val: s.precip })
+    },
+    'wx:atmFade': {
+      title: 'Weather — Atmospheric Attenuation', unit: 'dB/100m', color: '#fbbf24', decimals: 2, minSpan: 1.0, clampMin: 0,
+      extract: (s) => ({ val: s.atmFade })
+    },
+    'wx:uavJitter': {
+      title: 'Weather — UAV Wind Beam-Jitter Loss', unit: 'dB', color: '#f87171', decimals: 2, minSpan: 2.0, clampMax: 0.2,
+      extract: (s) => ({ val: s.uavJitter })
+    },
+    'cfg:txSector': {
+      title: 'TX — Sector Bore-Sight Azimuth', unit: '°', color: '#f59e0b', decimals: 0, minSpan: 45, clampMin: 0, clampMax: 360,
+      extract: (s) => ({ val: s.txSector })
+    },
+    'cfg:beamSplit': {
+      title: 'RIS — Multi-User Beam Priority (Rx1 %)', unit: '%', color: '#38bdf8', decimals: 0, minSpan: 25, clampMin: 0, clampMax: 100,
+      refLabel: '50% Equal', extract: (s) => ({ val: s.beamSplit, base: 50 })
+    },
+    'cfg:elementsN': {
+      title: 'RIS Hardware — Reflecting Elements (N)', unit: 'elems', color: '#38bdf8', decimals: 0, minSpan: 64, clampMin: 0,
+      extract: (s) => ({ val: s.elementsN })
+    },
+    'cfg:quantBits': {
+      title: 'RIS Hardware — Phase Resolution (8 = Ideal ∞)', unit: 'bits', color: '#a78bfa', decimals: 0, minSpan: 4, clampMin: 0, clampMax: 9,
+      extract: (s) => ({ val: s.quantBits })
+    },
+    'cfg:freqGhz': {
+      title: 'RF Channel — Carrier Frequency (fᶜ)', unit: 'GHz', color: '#f59e0b', decimals: 1, minSpan: 4, clampMin: 0,
+      extract: (s) => ({ val: s.freqGhz })
+    },
+    'cfg:txPower': {
+      title: 'RF Channel — Base Station Tx Power (Pᵗ)', unit: 'dBm', color: '#f59e0b', decimals: 1, minSpan: 10,
+      extract: (s) => ({ val: s.txPower })
+    },
+    'cfg:fadingPct': {
+      title: 'RF Channel — Multipath Fading Intensity', unit: '%', color: '#f472b6', decimals: 0, minSpan: 25, clampMin: 0, clampMax: 100,
+      extract: (s) => ({ val: s.fadingPct })
+    },
+    'cfg:bldgHeight': {
+      title: 'Map Builder — New Building Height', unit: 'm', color: '#34d399', decimals: 0, minSpan: 10, clampMin: 0,
+      extract: (s) => ({ val: s.bldgHeight })
+    }
+  };
+  if (STATIC[key]) return STATIC[key];
+
+  if (key.startsWith('rx:')) {
+    const [, field, rxId] = key.split(':');
+    const rx = world.receivers.find((r) => r.id === rxId);
+    if (!rx) return null;
+    const icon = rx.rxType === 'car' ? '🚗' : '🚶';
+    const prefix = `${icon} ${rx.label}`;
+    const map = {
+      power: {
+        title: `${prefix} — Rx Signal Power`, unit: 'dBm', color: rx.color, decimals: 1, minSpan: 14,
+        showNoiseFloor: true, refLabel: 'Direct Only',
+        extract: (s) => (s.rx[rxId] ? { val: s.rx[rxId].power, base: s.rx[rxId].basePower } : null)
+      },
+      snr: {
+        title: `${prefix} — Signal-to-Noise Ratio (SNR)`, unit: 'dB', color: rx.color, decimals: 1, minSpan: 12,
+        refLabel: '0 dB Outage',
+        extract: (s) => (s.rx[rxId] ? { val: s.rx[rxId].snr, base: 0 } : null)
+      },
+      rate: {
+        title: `${prefix} — Shannon Data Rate`, unit: 'Mbps', color: rx.color, decimals: 1, minSpan: 30, clampMin: 0,
+        refLabel: 'No-RIS Base',
+        extract: (s) => (s.rx[rxId] ? { val: s.rx[rxId].rate, base: s.rx[rxId].baseRate } : null)
+      },
+      gain: {
+        title: `${prefix} — Active RIS Gain`, unit: 'dB', color: '#34d399', decimals: 1, minSpan: 8,
+        refLabel: '0 dB Ref',
+        extract: (s) => (s.rx[rxId] ? { val: s.rx[rxId].gain, base: 0 } : null)
+      },
+      direct: {
+        title: `${prefix} — Direct Tx→Rx Power`, unit: 'dBm', color: '#94a3b8', decimals: 1, minSpan: 14,
+        showNoiseFloor: true,
+        extract: (s) => (s.rx[rxId] ? { val: s.rx[rxId].direct } : null)
+      },
+      ris: {
+        title: `${prefix} — RIS Reflected Power`, unit: 'dBm', color: '#38bdf8', decimals: 1, minSpan: 14,
+        showNoiseFloor: true,
+        extract: (s) => (s.rx[rxId] ? { val: s.rx[rxId].ris } : null)
+      },
+      paths: {
+        title: `${prefix} — Multipath & RIS Ray Count`, unit: 'paths', color: '#fbbf24', decimals: 0, minSpan: 4, clampMin: 0,
+        extract: (s) => (s.rx[rxId] ? { val: s.rx[rxId].paths } : null)
+      },
+      speed: {
+        title: `${prefix} — Instantaneous Mobility Speed`, unit: 'm/s', color: rx.color, decimals: 1, minSpan: 5, clampMin: 0,
+        refLabel: 'Target Speed',
+        extract: (s) => (s.rx[rxId] ? { val: s.rx[rxId].actualSpeed, base: s.rx[rxId].targetSpeed } : null)
+      }
+    };
+    return map[field] || null;
+  }
+
+  if (key.startsWith('ent:')) {
+    const [, field, entId] = key.split(':');
+    const all = [...world.uavs, ...world.rises, ...world.transmitters];
+    const ent = all.find((e) => e.id === entId);
+    if (!ent) return null;
+    const map = {
+      uavZ: {
+        title: `✈ ${ent.label} — Flight Altitude (Z)`, unit: 'm', color: '#a78bfa', decimals: 1, minSpan: 10, clampMin: 0,
+        extract: (s) => (s.ent[entId] ? { val: s.ent[entId].z } : null)
+      },
+      risDeg: {
+        title: `📡 ${ent.label} — Panel Orientation Angle`, unit: '°', color: '#38bdf8', decimals: 0, minSpan: 45, clampMin: 0, clampMax: 360,
+        extract: (s) => (s.ent[entId] ? { val: s.ent[entId].deg } : null)
+      },
+      risZ: {
+        title: `📡 ${ent.label} — Mount Height (Z)`, unit: 'm', color: '#38bdf8', decimals: 1, minSpan: 8, clampMin: 0,
+        extract: (s) => (s.ent[entId] ? { val: s.ent[entId].z } : null)
+      },
+      txZ: {
+        title: `🗼 ${ent.label} — Tower Height (Z)`, unit: 'm', color: '#f59e0b', decimals: 1, minSpan: 8, clampMin: 0,
+        extract: (s) => (s.ent[entId] ? { val: s.ent[entId].z } : null)
+      },
+      txDeg: {
+        title: `🗼 ${ent.label} — Sector Azimuth`, unit: '°', color: '#f59e0b', decimals: 0, minSpan: 45, clampMin: 0, clampMax: 360,
+        extract: (s) => (s.ent[entId] ? { val: s.ent[entId].deg } : null)
+      },
+      txOff: {
+        title: `🗼 ${ent.label} — Power Offset`, unit: 'dB', color: '#f59e0b', decimals: 1, minSpan: 6,
+        extract: (s) => (s.ent[entId] ? { val: s.ent[entId].off } : null)
+      }
+    };
+    return map[field] || null;
+  }
+
+  return null;
+}
+
+function attachValueChartTrigger(valEl, metricKey, opts = {}) {
+  if (!valEl || valEl.dataset.chartAttached === '1') return;
+  valEl.dataset.chartAttached = '1';
+  valEl.dataset.chartKey = metricKey;
+  valEl.classList.add('chartable-value');
+  valEl.title = 'Click value to view live chart';
+
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'val-chart-btn' + (opts.xs ? ' xs' : '');
+  btn.dataset.chartKey = metricKey;
+  btn.title = 'Show live chart for this value';
+  btn.innerHTML = CHART_ICON_SVG;
+
+  if (opts.noWrap) {
+    valEl.insertAdjacentElement('afterend', btn);
+  } else if (valEl.parentNode) {
+    const wrap = document.createElement('span');
+    wrap.className = 'val-with-chart';
+    valEl.parentNode.insertBefore(wrap, valEl);
+    wrap.appendChild(valEl);
+    wrap.appendChild(btn);
+  }
+
+  const handleOpen = (e) => {
+    e.stopPropagation();
+    if (opts.selectEntityId && uiState.selectedId !== opts.selectEntityId) {
+      uiState.selectedId = opts.selectEntityId;
+      if (renderer3D.camera.mode === 'car_pov') {
+        const rx = world.receivers.find((r) => r.id === opts.selectEntityId);
+        if (rx && rx.rxType === 'car') renderer3D.setCameraPreset('car', world, rx.id);
+      }
+      openValueChart(metricKey);
+      rebuildEntityChipsAndInspector();
+      rebuildRxCards();
+      heatmapDirty = true;
+      return;
+    }
+    openValueChart(metricKey);
+  };
+
+  valEl.addEventListener('click', handleOpen);
+  btn.addEventListener('click', handleOpen);
+  if (opts.tileEl) {
+    opts.tileEl.dataset.chartTileKey = metricKey;
+    opts.tileEl.addEventListener('click', handleOpen);
+  }
+}
+
+function syncActiveChartHighlights() {
+  const activeKey = valueChartState.activeKey;
+  document.querySelectorAll('[data-chart-key]').forEach((el) => {
+    const match = Boolean(activeKey && el.dataset.chartKey === activeKey);
+    if (el.classList.contains('val-chart-btn')) {
+      el.classList.toggle('active', match);
+    } else {
+      el.classList.toggle('active-chart-val', match);
+    }
+  });
+  document.querySelectorAll('[data-chart-tile-key]').forEach((tile) => {
+    tile.classList.toggle('active-metric-tile', Boolean(activeKey && tile.dataset.chartTileKey === activeKey));
+  });
+}
+
+function openValueChart(metricKey) {
+  const spec = resolveMetricSpec(metricKey);
+  if (!spec || !valueChartPopup) return;
+  valueChartState.activeKey = metricKey;
+  valueChartState.paused = false;
+  valueChartState.frozenPoints = null;
+  if (vcpPauseBtn) vcpPauseBtn.textContent = '⏸';
+  if (vcpLiveBadge) {
+    vcpLiveBadge.textContent = '● LIVE';
+    vcpLiveBadge.classList.remove('paused');
+  }
+  valueChartPopup.style.display = 'flex';
+  syncActiveChartHighlights();
+  if (metricHistory.length === 0 && lastTelemetry) {
+    pushMetricSnapshot(lastTelemetry);
+  }
+  renderActiveValueChart();
+}
+
+function closeValueChart() {
+  valueChartState.activeKey = null;
+  valueChartState.paused = false;
+  valueChartState.frozenPoints = null;
+  if (valueChartPopup) valueChartPopup.style.display = 'none';
+  syncActiveChartHighlights();
+}
+
+function extractSeriesForSpec(spec) {
+  const pts = [];
+  for (const s of metricHistory) {
+    const item = spec.extract(s);
+    if (item && Number.isFinite(item.val)) {
+      pts.push({ t: s.t, val: item.val, base: item.base });
+    }
+  }
+  return pts;
+}
+
+function renderActiveValueChart() {
+  if (!valueChartState.activeKey || !valueChartPopup || valueChartPopup.style.display === 'none') return;
+  const spec = resolveMetricSpec(valueChartState.activeKey);
+  if (!spec) {
+    closeValueChart();
+    return;
+  }
+
+  vcpDot.style.background = spec.color;
+  vcpDot.style.boxShadow = `0 0 7px ${spec.color}`;
+  vcpTitle.textContent = spec.title;
+  vcpLegendNote.textContent = spec.refLabel ? `Solid: Active • Dashed: ${spec.refLabel}` : `Unit: ${spec.unit || 'value'}`;
+
+  const pts = valueChartState.paused && valueChartState.frozenPoints
+    ? valueChartState.frozenPoints
+    : extractSeriesForSpec(spec);
+
+  const stats = drawValueMetricChart(valueChartCanvas, pts, spec, {
+    windowSec: valueChartState.windowSec,
+    hoverNormX: valueChartState.hoverNormX
+  });
+
+  if (stats) {
+    const dec = spec.decimals != null ? spec.decimals : 1;
+    const u = spec.unit ? ` ${spec.unit}` : '';
+    vcpCurVal.textContent = `${stats.current.toFixed(dec)}${u}`;
+    vcpCurVal.style.color = spec.color;
+    vcpAvgVal.textContent = `${stats.avg.toFixed(dec)}${u}`;
+    vcpMinVal.textContent = `${stats.min.toFixed(dec)}${u}`;
+    vcpMaxVal.textContent = `${stats.max.toFixed(dec)}${u}`;
+
+    if (spec.refLabel && stats.baseCurrent != null && Number.isFinite(stats.baseCurrent)) {
+      vcpRefBox.style.display = 'flex';
+      vcpRefLbl.textContent = spec.refLabel;
+      vcpRefVal.textContent = `${stats.baseCurrent.toFixed(dec)}${u}`;
+    } else {
+      vcpRefBox.style.display = 'none';
+    }
+  }
+}
+
+// Wire Floating Value Chart Popup controls (Time Span, Pause, Save PNG, Close, Hover, Drag)
+if (vcpSpanGroup) {
+  vcpSpanGroup.addEventListener('click', (e) => {
+    const btn = e.target.closest('.vcp-span-btn');
+    if (!btn) return;
+    valueChartState.windowSec = Number(btn.dataset.span) || 20;
+    vcpSpanGroup.querySelectorAll('.vcp-span-btn').forEach((b) => b.classList.toggle('active', b === btn));
+    renderActiveValueChart();
+  });
+}
+
+if (vcpPauseBtn) {
+  vcpPauseBtn.addEventListener('click', () => {
+    const spec = resolveMetricSpec(valueChartState.activeKey);
+    valueChartState.paused = !valueChartState.paused;
+    if (valueChartState.paused && spec) {
+      valueChartState.frozenPoints = extractSeriesForSpec(spec);
+      vcpPauseBtn.textContent = '▶';
+      vcpLiveBadge.textContent = '⏸ PAUSED';
+      vcpLiveBadge.classList.add('paused');
+    } else {
+      valueChartState.frozenPoints = null;
+      vcpPauseBtn.textContent = '⏸';
+      vcpLiveBadge.textContent = '● LIVE';
+      vcpLiveBadge.classList.remove('paused');
+    }
+    renderActiveValueChart();
+  });
+}
+
+if (vcpPngBtn) {
+  vcpPngBtn.addEventListener('click', () => {
+    if (!valueChartCanvas || !valueChartCanvas.toDataURL) return;
+    const safeName = (vcpTitle.textContent || 'metric_chart').replace(/[^a-z0-9]+/gi, '_').replace(/^_|_$/g, '');
+    const a = document.createElement('a');
+    a.href = valueChartCanvas.toDataURL('image/png');
+    a.download = `RIS_Chart_${safeName}.png`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  });
+}
+
+if (vcpCloseBtn) {
+  vcpCloseBtn.addEventListener('click', closeValueChart);
+}
+
+if (valueChartCanvas) {
+  valueChartCanvas.addEventListener('pointermove', (e) => {
+    const r = valueChartCanvas.getBoundingClientRect();
+    const padL = 48, padR = 14;
+    const plotW = Math.max(1, r.width - padL - padR);
+    const x = e.clientX - r.left - padL;
+    valueChartState.hoverNormX = Math.max(0, Math.min(1, x / plotW));
+    renderActiveValueChart();
+  });
+  valueChartCanvas.addEventListener('pointerleave', () => {
+    valueChartState.hoverNormX = null;
+    renderActiveValueChart();
+  });
+}
+
+if (vcpDragHandle && valueChartPopup) {
+  vcpDragHandle.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('button')) return;
+    const rect = valueChartPopup.getBoundingClientRect();
+    valueChartState.dragOffset = { dx: e.clientX - rect.left, dy: e.clientY - rect.top };
+    vcpDragHandle.setPointerCapture(e.pointerId);
+  });
+  vcpDragHandle.addEventListener('pointermove', (e) => {
+    if (!valueChartState.dragOffset) return;
+    const rect = valueChartPopup.getBoundingClientRect();
+    const nx = Math.max(8, Math.min(window.innerWidth - rect.width - 8, e.clientX - valueChartState.dragOffset.dx));
+    const ny = Math.max(8, Math.min(window.innerHeight - rect.height - 8, e.clientY - valueChartState.dragOffset.dy));
+    valueChartPopup.style.left = `${nx}px`;
+    valueChartPopup.style.top = `${ny}px`;
+    valueChartPopup.style.right = 'auto';
+    valueChartPopup.style.bottom = 'auto';
+  });
+  vcpDragHandle.addEventListener('pointerup', (e) => {
+    valueChartState.dragOffset = null;
+    if (vcpDragHandle.hasPointerCapture(e.pointerId)) vcpDragHandle.releasePointerCapture(e.pointerId);
+  });
+}
+
+function initStaticValueChartTriggers() {
+  attachValueChartTrigger(sumRateVal, 'net:sumRate');
+  attachValueChartTrigger(sumRateBase, 'net:baseSumRate', { xs: true });
+  attachValueChartTrigger(sumGainBadge, 'net:rateRatio', { xs: true });
+  attachValueChartTrigger(avgGainVal, 'net:avgGain');
+
+  attachValueChartTrigger(document.getElementById('bldgHeightVal'), 'cfg:bldgHeight');
+  attachValueChartTrigger(windSpeedVal, 'wx:windSpeed');
+  attachValueChartTrigger(windDirVal, 'wx:windDir');
+  attachValueChartTrigger(precipVal, 'wx:precip');
+  attachValueChartTrigger(weatherAtmVal, 'wx:atmFade', { xs: true, noWrap: true });
+  attachValueChartTrigger(weatherJitterVal, 'wx:uavJitter', { xs: true, noWrap: true });
+
+  attachValueChartTrigger(txSectorVal, 'cfg:txSector');
+  attachValueChartTrigger(splitVal, 'cfg:beamSplit');
+  attachValueChartTrigger(elementsVal, 'cfg:elementsN');
+  attachValueChartTrigger(quantVal, 'cfg:quantBits');
+  attachValueChartTrigger(freqVal, 'cfg:freqGhz');
+  attachValueChartTrigger(txPowerVal, 'cfg:txPower');
+  attachValueChartTrigger(fadingVal, 'cfg:fadingPct');
+}
+
+// =====================================================================
+// LIVE 3D / 2D SCENE VIDEO RECORDER (WebGL + HUD + RF Overlay Compositor)
+// =====================================================================
+const sceneRecorder = {
+  active: false,
+  recorder: null,
+  stream: null,
+  chunks: [],
+  mimeType: '',
+  startTs: 0,
+  lastSecShown: -1,
+  canvas: null,
+  ctx: null,
+  lastDownloadUrl: null,
+  toastTimer: null
+};
+
+function pickSupportedVideoMime() {
+  if (typeof MediaRecorder === 'undefined') return '';
+  const candidates = [
+    'video/mp4;codecs=avc1.42E01E',
+    'video/mp4;codecs=avc1',
+    'video/mp4',
+    'video/webm;codecs=vp9',
+    'video/webm;codecs=vp8',
+    'video/webm'
+  ];
+  for (const mime of candidates) {
+    try {
+      if (!MediaRecorder.isTypeSupported || MediaRecorder.isTypeSupported(mime)) {
+        return mime;
+      }
+    } catch (_) {
+      // ignore unsupported query
+    }
+  }
+  return '';
+}
+
+function formatRecDuration(sec) {
+  const s = Math.max(0, Math.floor(sec));
+  const mm = String(Math.floor(s / 60)).padStart(2, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
+}
+
+function compositeRecordingFrame(tel) {
+  const rc = sceneRecorder.canvas;
+  const rctx = sceneRecorder.ctx;
+  if (!rc || !rctx) return;
+
+  const W = rc.width;
+  const H = rc.height;
+  rctx.fillStyle = '#050912';
+  rctx.fillRect(0, 0, W, H);
+
+  if (uiState.viewMode === '3d') {
+    if (simCanvas3D && simCanvas3D.width > 0 && simCanvas3D.height > 0) {
+      rctx.drawImage(simCanvas3D, 0, 0, W, H);
+    }
+    if (hudCanvas3D && hudCanvas3D.width > 0 && hudCanvas3D.height > 0) {
+      rctx.drawImage(hudCanvas3D, 0, 0, W, H);
+    }
+  } else if (simCanvas && simCanvas.width > 0 && simCanvas.height > 0) {
+    rctx.drawImage(simCanvas, 0, 0, W, H);
+  }
+
+  // Draw crisp RF Rx Power Colorbar in top-right when heatmap is visible
+  if (params.showHeatmap) {
+    const cbW = 72, cbH = 144;
+    const cbX = W - cbW - 16;
+    const cbY = 16;
+    rctx.save();
+    rctx.fillStyle = 'rgba(9, 14, 26, 0.84)';
+    rctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+    rctx.lineWidth = 1;
+    rctx.beginPath();
+    rctx.roundRect(cbX, cbY, cbW, cbH, 7);
+    rctx.fill();
+    rctx.stroke();
+
+    rctx.fillStyle = '#94a3b8';
+    rctx.font = '700 9.5px -apple-system, BlinkMacSystemFont, sans-serif';
+    rctx.textAlign = 'center';
+    rctx.textBaseline = 'top';
+    rctx.fillText('RX dBm', cbX + cbW * 0.5, cbY + 7);
+
+    const barX = cbX + cbW - 22;
+    const barY = cbY + 24;
+    const barH = cbH - 34;
+    const grad = rctx.createLinearGradient(0, barY, 0, barY + barH);
+    grad.addColorStop(0.0, '#fef08a');
+    grad.addColorStop(0.25, '#f97316');
+    grad.addColorStop(0.52, '#db2777');
+    grad.addColorStop(0.76, '#6d28d9');
+    grad.addColorStop(1.0, '#0f172a');
+    rctx.fillStyle = grad;
+    rctx.fillRect(barX, barY, 12, barH);
+    rctx.strokeStyle = 'rgba(255,255,255,0.18)';
+    rctx.strokeRect(barX, barY, 12, barH);
+
+    rctx.fillStyle = '#cbd5e1';
+    rctx.font = '600 9.5px "SF Mono", Menlo, monospace';
+    rctx.textAlign = 'right';
+    rctx.textBaseline = 'middle';
+    const ticks = ['-40', '-65', '-90', '-115'];
+    ticks.forEach((lbl, idx) => {
+      const ty = barY + (idx / (ticks.length - 1)) * barH;
+      rctx.fillText(lbl, barX - 5, ty);
+    });
+    rctx.restore();
+  }
+
+  // Draw sleek Telemetry Caption Pill in bottom-left of recorded video
+  if (tel) {
+    const avgG = tel.rxResults.length > 0
+      ? tel.rxResults.reduce((s, r) => s + r.gainDb, 0) / tel.rxResults.length
+      : 0;
+    const presetN = ELEMENT_PRESETS[params.elementPresetIdx].n;
+    const cap =
+      `RIS City Studio  •  ${world.name || 'Smart City'}  |  ${params.freqGhz} GHz  |  ` +
+      `TX: ${params.txMode.toUpperCase()}  •  RIS: ${params.risMode.toUpperCase()} (N=${presetN})  |  ` +
+      `Sum-Rate: ${tel.sumRateMbps.toFixed(1)} Mbps (${avgG >= 0 ? '+' : ''}${avgG.toFixed(1)} dB)`;
+    rctx.save();
+    rctx.font = '600 11px "SF Mono", Menlo, monospace';
+    const padX = 12;
+    const bw = Math.min(W - 32, rctx.measureText(cap).width + padX * 2);
+    const bx = 16;
+    const by = H - 36;
+    rctx.fillStyle = 'rgba(7, 11, 20, 0.84)';
+    rctx.strokeStyle = 'rgba(56, 189, 248, 0.42)';
+    rctx.lineWidth = 1;
+    rctx.beginPath();
+    rctx.roundRect(bx, by, bw, 24, 6);
+    rctx.fill();
+    rctx.stroke();
+
+    rctx.fillStyle = '#e2e8f0';
+    rctx.textAlign = 'left';
+    rctx.textBaseline = 'middle';
+    rctx.fillText(cap, bx + padX, by + 12.5, bw - padX * 2);
+    rctx.restore();
+  }
+}
+
+function syncRecordingButtonsUI(elapsedText = '') {
+  if (btnRecordScene) {
+    btnRecordScene.classList.toggle('recording', sceneRecorder.active);
+  }
+  if (recordBtnLabel) {
+    recordBtnLabel.textContent = sceneRecorder.active ? `Stop (${elapsedText || '00:00'})` : 'Record Scene';
+  }
+  if (btnCamRecord) {
+    btnCamRecord.classList.toggle('recording', sceneRecorder.active);
+    btnCamRecord.textContent = sceneRecorder.active ? `⏹ ${elapsedText || '00:00'}` : '⏺ Rec';
+  }
+}
+
+function showRecordToast(html, isSaved = false, autoHideMs = 0) {
+  if (!recordToast) return;
+  if (sceneRecorder.toastTimer) {
+    clearTimeout(sceneRecorder.toastTimer);
+    sceneRecorder.toastTimer = null;
+  }
+  recordToast.className = 'record-toast' + (isSaved ? ' saved' : '');
+  recordToast.innerHTML = html;
+  recordToast.style.display = 'flex';
+  if (autoHideMs > 0) {
+    sceneRecorder.toastTimer = setTimeout(() => {
+      if (!sceneRecorder.active && recordToast) recordToast.style.display = 'none';
+    }, autoHideMs);
+  }
+}
+
+function startSceneRecording() {
+  if (sceneRecorder.active) return;
+
+  if (!sceneRecorder.canvas) {
+    sceneRecorder.canvas = document.createElement('canvas');
+    sceneRecorder.ctx = sceneRecorder.canvas.getContext('2d');
+  }
+
+  if (typeof MediaRecorder === 'undefined' || typeof sceneRecorder.canvas.captureStream !== 'function') {
+    showRecordToast('⚠ Video recording is not supported in this browser.', false, 5000);
+    return;
+  }
+
+  // Size offscreen recording canvas to crisp HD even pixel dimensions (even WxH required for H.264 MP4!)
+  const stageRect = canvasStageEl ? canvasStageEl.getBoundingClientRect() : { width: 1280, height: 720 };
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const rawW = Math.max(640, Math.min(1920, Math.round((stageRect.width || 1280) * dpr)));
+  const rawH = Math.max(360, Math.min(1080, Math.round((stageRect.height || 720) * dpr)));
+  sceneRecorder.canvas.width = rawW & ~1;
+  sceneRecorder.canvas.height = rawH & ~1;
+
+  // Render initial frame before starting stream so frame 0 is vibrant
+  compositeRecordingFrame(lastTelemetry);
+
+  const stream = sceneRecorder.canvas.captureStream(30);
+  const mime = pickSupportedVideoMime();
+  let recorder = null;
+  try {
+    recorder = mime
+      ? new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 8000000 })
+      : new MediaRecorder(stream, { videoBitsPerSecond: 8000000 });
+  } catch (_) {
+    recorder = new MediaRecorder(stream);
+  }
+
+  sceneRecorder.active = true;
+  sceneRecorder.stream = stream;
+  sceneRecorder.recorder = recorder;
+  sceneRecorder.chunks = [];
+  sceneRecorder.mimeType = recorder.mimeType || mime || 'video/webm';
+  sceneRecorder.startTs = performance.now();
+  sceneRecorder.lastSecShown = -1;
+
+  recorder.ondataavailable = (ev) => {
+    if (ev.data && ev.data.size > 0) sceneRecorder.chunks.push(ev.data);
+  };
+
+  recorder.onstop = () => {
+    const finalMime = sceneRecorder.mimeType || 'video/webm';
+    const blob = new Blob(sceneRecorder.chunks, { type: finalMime });
+    sceneRecorder.chunks = [];
+    if (sceneRecorder.stream) {
+      sceneRecorder.stream.getTracks().forEach((tr) => tr.stop());
+      sceneRecorder.stream = null;
+    }
+
+    if (blob.size === 0) {
+      showRecordToast('⚠ Recording contained 0 bytes — try recording for at least 1 second.', false, 4500);
+      return;
+    }
+
+    if (sceneRecorder.lastDownloadUrl) {
+      URL.revokeObjectURL(sceneRecorder.lastDownloadUrl);
+    }
+    const url = URL.createObjectURL(blob);
+    sceneRecorder.lastDownloadUrl = url;
+
+    const ext = finalMime.toLowerCase().includes('mp4') ? 'mp4' : 'webm';
+    const citySlug = (scenarioSelect && scenarioSelect.value) || 'city';
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const filename = `RIS_City_Studio_${citySlug}_${stamp}.${ext}`;
+    const sizeMb = (blob.size / (1024 * 1024)).toFixed(2);
+
+    // Trigger automatic file download
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+
+    showRecordToast(
+      `🎬 Scene video saved (<strong>${ext.toUpperCase()}</strong> • ${sizeMb} MB) &nbsp;` +
+      `<a href="${url}" download="${filename}">⬇ Download Again</a>` +
+      `<button type="button" id="dismissRecToast" title="Dismiss">✕</button>`,
+      true,
+      10000
+    );
+    const dismissBtn = document.getElementById('dismissRecToast');
+    if (dismissBtn) {
+      dismissBtn.addEventListener('click', () => { recordToast.style.display = 'none'; });
+    }
+  };
+
+  recorder.start(250);
+  syncRecordingButtonsUI('00:00');
+  showRecordToast('<span class="rec-dot"></span> REC 00:00 • Recording Live Scene (click Stop to save video)');
+}
+
+function stopSceneRecording() {
+  if (!sceneRecorder.active) return;
+  sceneRecorder.active = false;
+  syncRecordingButtonsUI();
+  if (sceneRecorder.recorder && sceneRecorder.recorder.state !== 'inactive') {
+    sceneRecorder.recorder.stop();
+  }
+}
+
+function toggleSceneRecording() {
+  if (sceneRecorder.active) stopSceneRecording();
+  else startSceneRecording();
+}
+
+function compositeAndStepRecording(now, tel) {
+  compositeRecordingFrame(tel);
+  const elapsedSec = Math.floor((now - sceneRecorder.startTs) / 1000);
+  if (elapsedSec !== sceneRecorder.lastSecShown) {
+    sceneRecorder.lastSecShown = elapsedSec;
+    const dur = formatRecDuration(elapsedSec);
+    syncRecordingButtonsUI(dur);
+    if (recordToast && sceneRecorder.active) {
+      recordToast.innerHTML = `<span class="rec-dot"></span> REC ${dur} • Recording Live Scene (click Stop to save video)`;
+    }
+  }
+}
+
+if (btnRecordScene) {
+  btnRecordScene.addEventListener('click', toggleSceneRecording);
 }
 
 // --- Boot ---
@@ -2196,6 +3090,7 @@ window.addEventListener('resize', () => {
   renderer3D.resize();
 });
 
+initStaticValueChartTriggers();
 renderer2D.resize();
 renderer3D.resize();
 loadWorld(world);

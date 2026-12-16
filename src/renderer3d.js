@@ -1,6 +1,6 @@
-import { WORLD_W, WORLD_H, getRoadBounds, roadsCross } from './scenarios.js?v=5';
-import { COLORMAP_LUT } from './renderer2d.js?v=5';
-import { WEATHER_PRESETS } from './weather.js?v=5';
+import { WORLD_W, WORLD_H, getRoadBounds, roadsCross } from './scenarios.js?v=6';
+import { COLORMAP_LUT } from './renderer2d.js?v=6';
+import { WEATHER_PRESETS } from './weather.js?v=6';
 
 const MAT_RGB = {
   concrete: { side: [0.17, 0.22, 0.31], top: [0.25, 0.32, 0.43] },
@@ -303,7 +303,7 @@ export class SimRenderer3D {
     this.canvas = glCanvas;
     this.hudCanvas = hudCanvas;
     this.hudCtx = hudCanvas.getContext('2d');
-    this.gl = glCanvas.getContext('webgl', { antialias: true, alpha: false });
+    this.gl = glCanvas.getContext('webgl', { antialias: true, alpha: false, preserveDrawingBuffer: true });
 
     this.dpr = window.devicePixelRatio || 1;
     this.cssW = 1;

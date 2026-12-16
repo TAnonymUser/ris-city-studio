@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>RIS City Studio — 3D Smart-City Multi-RIS, UAV &amp; Mobility Simulator</title>
-  <link rel="stylesheet" href="style.css?v=5" />
+  <link rel="stylesheet" href="style.css?v=6" />
 </head>
 <body>
   <div class="app-shell">
@@ -71,6 +71,11 @@
 
         <button id="btnTraffic" class="btn btn-accent running" title="Toggle autonomous car driving, pedestrian walking & UAV patrol">
           <span id="trafficIcon">⏸</span> Traffic &amp; Flight
+        </button>
+
+        <button id="btnRecordScene" class="btn btn-record" title="Record live 3D/2D simulation scene to a video file (MP4 / WebM)">
+          <span class="rec-dot" id="recordDot"></span>
+          <span id="recordBtnLabel">Record Scene</span>
         </button>
       </div>
     </header>
@@ -430,7 +435,12 @@
             <button class="cam-btn" data-preset="top">Top</button>
             <span class="cam-sep"></span>
             <button class="cam-btn" id="btnAutoOrbit">↻ Orbit</button>
+            <span class="cam-sep"></span>
+            <button class="cam-btn cam-btn-rec" id="btnCamRecord" title="Record live 3D/2D scene video">⏺ Rec</button>
           </div>
+
+          <!-- Floating Scene Recording Status / Download Toast -->
+          <div class="record-toast" id="recordToast" style="display:none;"></div>
 
           <!-- Floating Active Keyboard Control Banner -->
           <div class="control-banner" id="controlBanner">
@@ -501,8 +511,61 @@
         </section>
       </aside>
     </main>
+
+    <!-- Floating Interactive Per-Value Live Chart Inspector -->
+    <div class="value-chart-popup" id="valueChartPopup" style="display:none;" role="dialog" aria-label="Live Metric Chart">
+      <div class="vcp-header" id="vcpDragHandle" title="Drag to reposition chart window">
+        <div class="vcp-title-wrap">
+          <span class="dot" id="vcpDot"></span>
+          <span class="vcp-title" id="vcpTitle">Total Sum-Rate</span>
+          <span class="badge vcp-live-badge" id="vcpLiveBadge">● LIVE</span>
+        </div>
+        <div class="vcp-actions">
+          <div class="vcp-span-group" id="vcpSpanGroup">
+            <button type="button" class="vcp-span-btn" data-span="10">10s</button>
+            <button type="button" class="vcp-span-btn active" data-span="20">20s</button>
+            <button type="button" class="vcp-span-btn" data-span="40">40s</button>
+          </div>
+          <button type="button" class="vcp-icon-btn" id="vcpPauseBtn" title="Pause / Resume live chart trace">⏸</button>
+          <button type="button" class="vcp-icon-btn" id="vcpPngBtn" title="Download chart snapshot as PNG">📸</button>
+          <button type="button" class="vcp-icon-btn vcp-close-btn" id="vcpCloseBtn" title="Close chart (Esc)">✕</button>
+        </div>
+      </div>
+
+      <div class="vcp-stats-row">
+        <div class="vcp-stat vcp-stat-main">
+          <span class="vcp-stat-lbl">Current</span>
+          <span class="vcp-stat-val mono" id="vcpCurVal">--</span>
+        </div>
+        <div class="vcp-stat">
+          <span class="vcp-stat-lbl">Average</span>
+          <span class="vcp-stat-val mono" id="vcpAvgVal">--</span>
+        </div>
+        <div class="vcp-stat">
+          <span class="vcp-stat-lbl">Min</span>
+          <span class="vcp-stat-val mono" id="vcpMinVal">--</span>
+        </div>
+        <div class="vcp-stat">
+          <span class="vcp-stat-lbl">Max</span>
+          <span class="vcp-stat-val mono" id="vcpMaxVal">--</span>
+        </div>
+        <div class="vcp-stat" id="vcpRefBox" style="display:none;">
+          <span class="vcp-stat-lbl" id="vcpRefLbl">Baseline</span>
+          <span class="vcp-stat-val mono" id="vcpRefVal">--</span>
+        </div>
+      </div>
+
+      <div class="vcp-canvas-wrap">
+        <canvas id="valueChartCanvas" width="460" height="195"></canvas>
+      </div>
+
+      <div class="vcp-footer">
+        <span id="vcpSubNote">Click any value or 📊 icon in the panels to switch live metric</span>
+        <span class="mono" id="vcpLegendNote"></span>
+      </div>
+    </div>
   </div>
 
-  <script type="module" src="src/main.js?v=5"></script>
+  <script type="module" src="src/main.js?v=6"></script>
 </body>
 </html>
