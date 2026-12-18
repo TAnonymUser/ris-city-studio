@@ -17,7 +17,7 @@
 
 ---
 
-**SimRIS** (*RIS City Studio*) is an open-source, interactive, zero-dependency 3D WebGL & 2D wireless communication simulation platform designed to explore **Reconfigurable Intelligent Surfaces (RIS)** in realistic smart-city environments. Running directly in the browser with native ES modules, it integrates multi-transmitter beamforming, passive and multi-user RIS phase optimization, 3D ray-box blockage, specular reflections, multipath Doppler fading, and live telemetry charts.
+**SimRIS** is an open-source, interactive, zero-dependency 3D WebGL & 2D wireless communication simulation platform designed to explore **Reconfigurable Intelligent Surfaces (RIS)** in realistic smart-city environments. Running directly in the browser with native ES modules, it integrates multi-transmitter beamforming, passive and multi-user RIS phase optimization, 3D ray-box blockage, specular reflections, multipath Doppler fading, and live telemetry charts.
 
 It supports digital-twin urban scene construction, multi-node deployment of base stations, ground RIS panels, and aerial **UAV** relays, autonomous right-hand vehicle traffic with 4-way traffic lights, sidewalk- and crosswalk-constrained pedestrian routing, dynamic weather aerodynamics, first-person **Car** and **Drone** POVs, and HD scene video recording.
 

@@ -2738,7 +2738,7 @@ if (vcpPngBtn) {
       const a = document.createElement('a');
       const url = URL.createObjectURL(blob);
       a.href = url;
-      a.download = `RIS_Chart_${safeName}.png`;
+      a.download = `SimRIS_Chart_${safeName}.png`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -2927,7 +2927,7 @@ function compositeRecordingFrame(tel) {
       : 0;
     const presetN = ELEMENT_PRESETS[params.elementPresetIdx].n;
     const cap =
-      `RIS City Studio  •  ${world.name || 'Smart City'}  |  ${params.freqGhz} GHz  |  ` +
+      `SimRIS  •  ${world.name || 'Smart City'}  |  ${params.freqGhz} GHz  |  ` +
       `TX: ${params.txMode.toUpperCase()}  •  RIS: ${params.risMode.toUpperCase()} (N=${presetN})  |  ` +
       `Sum-Rate: ${tel.sumRateMbps.toFixed(1)} Mbps (${avgG >= 0 ? '+' : ''}${avgG.toFixed(1)} dB)`;
     rctx.save();
@@ -3059,7 +3059,7 @@ function startSceneRecording() {
     const ext = finalMime.toLowerCase().includes('mp4') ? 'mp4' : 'webm';
     const citySlug = (scenarioSelect && scenarioSelect.value) || 'city';
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    const filename = `RIS_City_Studio_${citySlug}_${stamp}.${ext}`;
+    const filename = `SimRIS_${citySlug}_${stamp}.${ext}`;
     const sizeMb = (blob.size / (1024 * 1024)).toFixed(2);
 
     // Trigger automatic file download
