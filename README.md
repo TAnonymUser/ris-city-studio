@@ -1,6 +1,6 @@
 <div align="center">
   <br />
-  <a href="https://tanonymuser.github.io/ris-city-studio/">
+  <a href="https://tanonymuser.github.io/ris-city-studio/?v=simris">
     <img src="assets/simris-banner.svg" alt="SimRIS" width="420" />
   </a>
 
@@ -9,7 +9,7 @@
   </p>
 
   <p>
-    <a href="https://tanonymuser.github.io/ris-city-studio/"><img src="https://img.shields.io/badge/%E2%96%B6%20LIVE%20DEMO-LAUNCH%20SIMRIS-15B8C9?style=for-the-badge&labelColor=262B33" alt="Launch SimRIS Live Demo" /></a>
+    <a href="https://tanonymuser.github.io/ris-city-studio/?v=simris"><img src="https://img.shields.io/badge/%E2%96%B6%20LIVE%20DEMO-LAUNCH%20SIMRIS-15B8C9?style=for-the-badge&labelColor=262B33" alt="Launch SimRIS Live Demo" /></a>
     <a href="https://github.com/TAnonymUser/ris-city-studio"><img src="https://img.shields.io/badge/HOMEPAGE-SIMRIS-3B82F6?style=for-the-badge&labelColor=262B33&logo=github&logoColor=white" alt="SimRIS GitHub Repository" /></a>
     <a href="#daylight-3d-rendering--model-boundaries"><img src="https://img.shields.io/badge/ENGINE-3D%20WEBGL%20%26%202D-7E4BFF?style=for-the-badge&labelColor=262B33" alt="3D WebGL & 2D Engine" /></a>
   </p>
@@ -22,8 +22,8 @@
 It supports digital-twin urban scene construction, multi-node deployment of base stations, ground RIS panels, and aerial **UAV** relays, autonomous right-hand vehicle traffic with 4-way traffic lights, sidewalk- and crosswalk-constrained pedestrian routing, dynamic weather aerodynamics, first-person **Car** and **Drone** POVs, and HD scene video recording.
 
 <p align="center">
-  <a href="https://tanonymuser.github.io/ris-city-studio/">
-    <img src="assets/preview.jpg" alt="SimRIS — 3D Smart-City RIS & UAV Wireless Simulation" width="100%" />
+  <a href="https://tanonymuser.github.io/ris-city-studio/?v=simris">
+    <img src="assets/simris-preview.jpg" alt="SimRIS — 3D Smart-City RIS & UAV Wireless Simulation" width="100%" />
   </a>
 </p>
 
@@ -120,8 +120,8 @@ ris-city-studio/
 ├── index.html          # Tabbed Studio workspace (Radio, Scene, Build), viewport overlays, telemetry & help dialog
 ├── style.css           # Responsive dark RF-studio theme, floating glass toolbars & mobile workspace layout
 ├── assets/
-│   ├── simris-banner.svg # Vector SimRIS hero wordmark banner
-│   └── preview.jpg       # Widescreen daylight 3D simulation preview
+│   ├── simris-banner.svg  # Vector SimRIS hero wordmark banner
+│   └── simris-preview.jpg # Widescreen daylight 3D SimRIS simulation preview
 └── src/
     ├── main.js         # App state, 2D/3D custom map builder tools, per-value chart registry, HD video recorder & bindings
     ├── studio.js       # Crisp vector SVG icon system, tabbed panels, Layers popover, zoom hooks & mobile navigation
@@ -142,7 +142,7 @@ The simulator uses native browser ES modules with **zero external dependencies, 
 
 ### Option 1: Launch Live in Your Browser (GitHub Pages)
 Open the hosted simulation directly:
-👉 **https://tanonymuser.github.io/ris-city-studio/**
+👉 **https://tanonymuser.github.io/ris-city-studio/?v=simris**
 
 ### Option 2: Clone & Run Locally
 ```bash
