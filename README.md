@@ -1,14 +1,45 @@
-# RIS City Studio — 3D Smart-City RIS & UAV Wireless Simulator
+<div align="center">
+  <br />
+  <a href="https://tanonymuser.github.io/ris-city-studio/">
+    <img src="assets/simris-banner.svg" alt="SimRIS" width="420" />
+  </a>
 
-[![Launch Live 3D Demo](https://img.shields.io/badge/%E2%96%B6%20Launch%20Live%203D%20Demo-56E3C2?style=for-the-badge&logoColor=0B1120)](https://tanonymuser.github.io/ris-city-studio/)
+  <p>
+    <strong>An interactive 3D smart-city platform for Reconfigurable Intelligent Surface (RIS), UAV, and 6G wireless propagation simulation.</strong>
+  </p>
 
-**Live Simulation:** https://tanonymuser.github.io/ris-city-studio/
+  <p>
+    <a href="https://tanonymuser.github.io/ris-city-studio/"><img src="https://img.shields.io/badge/%E2%96%B6%20LIVE%20DEMO-LAUNCH%20SIMRIS-15B8C9?style=for-the-badge&labelColor=262B33" alt="Launch SimRIS Live Demo" /></a>
+    <a href="https://github.com/TAnonymUser/ris-city-studio"><img src="https://img.shields.io/badge/HOMEPAGE-SIMRIS-3B82F6?style=for-the-badge&labelColor=262B33&logo=github&logoColor=white" alt="SimRIS GitHub Repository" /></a>
+    <a href="#daylight-3d-rendering--model-boundaries"><img src="https://img.shields.io/badge/ENGINE-3D%20WEBGL%20%26%202D-7E4BFF?style=for-the-badge&labelColor=262B33" alt="3D WebGL & 2D Engine" /></a>
+  </p>
+</div>
 
-[![RIS City Studio 3D Simulation](assets/preview.jpg)](https://tanonymuser.github.io/ris-city-studio/)
+---
 
-**RIS City Studio** is an interactive, zero-dependency 3D WebGL & 2D wireless communications simulator demonstrating the capabilities of **Reconfigurable Intelligent Surfaces (RIS)** in realistic 6G smart-city environments.
+**SimRIS** (*RIS City Studio*) is an open-source, interactive, zero-dependency 3D WebGL & 2D wireless communication simulation platform designed to explore **Reconfigurable Intelligent Surfaces (RIS)** in realistic smart-city environments. Running directly in the browser with native ES modules, it integrates multi-transmitter beamforming, passive and multi-user RIS phase optimization, 3D ray-box blockage, specular reflections, multipath Doppler fading, and live telemetry charts.
 
-It models multi-transmitter, multi-RIS, and aerial drone (**UAV**) links serving moving **cars** and **pedestrians** across urban street canyons with architectural buildings, trees, right-hand traffic rules, 4-way traffic lights, sidewalk/crosswalk pedestrian routing, and dynamic weather physics.
+It supports digital-twin urban scene construction, multi-node deployment of base stations, ground RIS panels, and aerial **UAV** relays, autonomous right-hand vehicle traffic with 4-way traffic lights, sidewalk- and crosswalk-constrained pedestrian routing, dynamic weather aerodynamics, first-person **Car** and **Drone** POVs, and HD scene video recording.
+
+<p align="center">
+  <a href="https://tanonymuser.github.io/ris-city-studio/">
+    <img src="assets/preview.jpg" alt="SimRIS — 3D Smart-City RIS & UAV Wireless Simulation" width="100%" />
+  </a>
+</p>
+
+## Contents
+
+- [Studio Workspace & Controls Guide](#studio-workspace--controls-guide)
+- [Daylight 3D Rendering & Model Boundaries](#daylight-3d-rendering--model-boundaries)
+- [Key Capabilities](#key-capabilities)
+  - [1. Transmitter (TX) & Reconfigurable Intelligent Surface (RIS) RF Physics](#1-transmitter-tx--reconfigurable-intelligent-surface-ris-rf-physics)
+  - [2. 3D Smart-City Scenarios, Custom Map Builder & Traffic Rules](#2-3d-smart-city-scenarios-custom-map-builder--traffic-rules)
+  - [3. Multi-Node Deployment, Drones (UAVs), Car POV & Drone POV](#3-multi-node-deployment-drones-uavs-car-pov--drone-pov)
+  - [4. Weather & Aerodynamics Physics](#4-weather--aerodynamics-physics)
+  - [5. Per-Value Live Charts, Scene Video Recording & Presentation Modes](#5-per-value-live-charts-scene-video-recording--presentation-modes)
+- [Project Structure](#project-structure)
+- [How to Run the Simulation](#how-to-run-the-simulation)
+- [Keyboard and Pointer Controls](#keyboard-and-pointer-controls)
 
 ---
 
@@ -89,7 +120,8 @@ ris-city-studio/
 ├── index.html          # Tabbed Studio workspace (Radio, Scene, Build), viewport overlays, telemetry & help dialog
 ├── style.css           # Responsive dark RF-studio theme, floating glass toolbars & mobile workspace layout
 ├── assets/
-│   └── preview.jpg     # Simulation preview banner
+│   ├── simris-banner.svg # Vector SimRIS hero wordmark banner
+│   └── preview.jpg       # Widescreen daylight 3D simulation preview
 └── src/
     ├── main.js         # App state, 2D/3D custom map builder tools, per-value chart registry, HD video recorder & bindings
     ├── studio.js       # Crisp vector SVG icon system, tabbed panels, Layers popover, zoom hooks & mobile navigation
