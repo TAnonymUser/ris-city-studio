@@ -1,5 +1,5 @@
 import { NOISE_FLOOR_DBM } from './physics.js?v=7';
-import { phaseToColor } from './renderer2d.js?v=7';
+import { phaseToColor } from './renderer2d.js?v=8';
 
 export function drawPhaseStrip(canvas, theta, isOff) {
   const ctx = canvas.getContext('2d');
@@ -20,7 +20,7 @@ export function drawPhaseStrip(canvas, theta, isOff) {
   if (isOff || !theta || theta.length === 0) {
     ctx.fillStyle = '#0f172a';
     ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = '#64748b';
+    ctx.fillStyle = '#8b9db2';
     ctx.font = '600 9.5px "SF Mono", Menlo, monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -63,24 +63,35 @@ export function drawFadingChart(canvas, history, receivers) {
 
   ctx.save();
   ctx.scale(dpr, dpr);
-  ctx.fillStyle = '#080d19';
+  ctx.fillStyle = '#0e151e';
   ctx.fillRect(0, 0, w, h);
 
-  const padL = 34, padR = 8, padT = 10, padB = 14;
+  const padL = 34, padR = 11, padT = 8, padB = 23;
   const plotW = w - padL - padR;
   const plotH = h - padT - padB;
-  const minDb = -115, maxDb = -35;
+  const tracked = receivers.slice(0, 4);
+  // Expand in fixed increments instead of clipping strong LOS or outage samples.
+  let minDb = -115, maxDb = -30;
+  for (const sample of history) {
+    for (const rx of tracked) {
+      const row = sample[rx.id];
+      if (!row) continue;
+      minDb = Math.min(minDb, 10 * Math.floor((Math.min(row.base, row.tot)-2)/10));
+      maxDb = Math.max(maxDb, 10 * Math.ceil((Math.max(row.base, row.tot)+2)/10));
+    }
+  }
   const yFromDb = (db) => padT + ((maxDb - Math.max(minDb, Math.min(maxDb, db))) / (maxDb - minDb)) * plotH;
 
-  ctx.font = '500 9px "SF Mono", Menlo, monospace';
+  ctx.font = '500 10px "SF Mono", Menlo, monospace';
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
-  for (const db of [-40, -60, -80, -100]) {
+  const step = maxDb - minDb > 120 ? 30 : 20;
+  for (let db = step * Math.floor(maxDb/step); db >= minDb; db -= step) {
     const y = yFromDb(db);
     ctx.strokeStyle = 'rgba(148, 163, 184, 0.1)';
     ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
-    ctx.fillStyle = '#64748b';
+    ctx.fillStyle = '#8b9db2';
     ctx.fillText(`${db}`, padL - 5, y);
   }
 
@@ -91,14 +102,22 @@ export function drawFadingChart(canvas, history, receivers) {
   ctx.beginPath(); ctx.moveTo(padL, yNoise); ctx.lineTo(w - padR, yNoise); ctx.stroke();
   ctx.fillStyle = 'rgba(248, 113, 113, 0.75)';
   ctx.textAlign = 'left';
-  ctx.fillText('Noise (-94 dBm)', padL + 4, yNoise - 6);
+  ctx.fillText('Noise ' + NOISE_FLOOR_DBM.toFixed(0), padL + 4, yNoise - 6);
   ctx.restore();
 
   if (history.length < 2) { ctx.restore(); return; }
 
-  const maxPts = 120;
-  const tracked = receivers.slice(0, 4);
-
+  const firstTime = history[0].time;
+  const duration = Math.max(.01, history[history.length-1].time - firstTime);
+  const xFromTime = t => padL + (t - firstTime) / duration * plotW;
+  ctx.fillStyle = '#8b9db2';
+  for (let i=0; i<=3; i++) {
+    const x = padL + plotW * i / 3;
+    ctx.strokeStyle = '#91b5cf1c';
+    ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT+plotH); ctx.stroke();
+    ctx.textAlign = i===0 ? 'left' : i===3 ? 'right' : 'center';
+    ctx.fillText(i===3 ? 'Now' : '-' + (duration * (1-i/3)).toFixed(1)+'s', x, h-10);
+  }
   for (const rx of tracked) {
     // Dashed No-RIS baseline
     ctx.save();
@@ -110,7 +129,7 @@ export function drawFadingChart(canvas, history, receivers) {
     for (let i = 0; i < history.length; i++) {
       const sample = history[i][rx.id];
       if (!sample) continue;
-      const x = padL + (i / (maxPts - 1)) * plotW;
+      const x = xFromTime(history[i].time);
       const y = yFromDb(sample.base);
       if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
     }
@@ -126,11 +145,16 @@ export function drawFadingChart(canvas, history, receivers) {
     for (let i = 0; i < history.length; i++) {
       const sample = history[i][rx.id];
       if (!sample) continue;
-      const x = padL + (i / (maxPts - 1)) * plotW;
+      const x = xFromTime(history[i].time);
       const y = yFromDb(sample.tot);
       if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
     }
     ctx.stroke();
+    const latest = history[history.length-1][rx.id];
+    if (latest) {
+      ctx.fillStyle = rx.color;
+      ctx.beginPath(); ctx.arc(w-padR, yFromDb(latest.tot), 2.7, 0, Math.PI*2); ctx.fill();
+    }
     ctx.restore();
   }
 
@@ -162,7 +186,7 @@ export function drawThroughputBars(canvas, telemetry) {
 
   ctx.save();
   ctx.scale(dpr, dpr);
-  ctx.fillStyle = '#080d19';
+  ctx.fillStyle = '#0e151e';
   ctx.fillRect(0, 0, w, h);
 
   if (rowsData.length === 0) { ctx.restore(); return; }
@@ -192,7 +216,7 @@ export function drawThroughputBars(canvas, telemetry) {
 
     ctx.font = '600 9px "SF Mono", Menlo, monospace';
     ctx.textAlign = 'right';
-    ctx.fillStyle = '#64748b';
+    ctx.fillStyle = '#8b9db2';
     ctx.fillText(`${row.base.toFixed(0)}`, w - 7, y0 + 5.5);
     ctx.fillStyle = row.color;
     ctx.fillText(`${row.active.toFixed(0)}`, w - 7, y0 + barH + 8.5);
@@ -232,7 +256,7 @@ export function drawValueMetricChart(canvas, points, spec, opts = {}) {
   const windowSec = opts.windowSec || 20;
 
   if (!points || points.length === 0) {
-    ctx.fillStyle = '#64748b';
+    ctx.fillStyle = '#8b9db2';
     ctx.font = '600 11px "SF Mono", Menlo, monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -313,7 +337,7 @@ export function drawValueMetricChart(canvas, points, spec, opts = {}) {
     ctx.moveTo(x, padT);
     ctx.lineTo(x, padT + plotH);
     ctx.stroke();
-    ctx.fillStyle = '#64748b';
+    ctx.fillStyle = '#8b9db2';
     ctx.fillText(i === xTicks ? 'Now' : `${relSec.toFixed(0)}s`, x, padT + plotH + 6);
   }
 

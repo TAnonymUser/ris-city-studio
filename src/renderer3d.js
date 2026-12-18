@@ -1,12 +1,12 @@
 import { WORLD_W, WORLD_H, getRoadBounds, roadsCross } from './scenarios.js?v=7';
-import { COLORMAP_LUT } from './renderer2d.js?v=7';
+import { COLORMAP_LUT } from './renderer2d.js?v=8';
 import { WEATHER_PRESETS } from './weather.js?v=7';
 
 const MAT_RGB = {
-  concrete: { side: [0.17, 0.22, 0.31], top: [0.25, 0.32, 0.43] },
-  steel:    { side: [0.11, 0.16, 0.26], top: [0.20, 0.27, 0.39] },
-  glass:    { side: [0.10, 0.23, 0.38], top: [0.16, 0.35, 0.54] },
-  brick:    { side: [0.26, 0.17, 0.21], top: [0.35, 0.24, 0.29] }
+  concrete: { style: 1, side: [.93,.88,.79], top: [.72,.74,.72] },
+  steel:    { style: 2, side: [.51,.61,.66], top: [.56,.63,.66] },
+  glass:    { style: 3, side: [.7,.81,.85],   top: [.64,.74,.78] },
+  brick:    { style: 4, side: [.84,.54,.39], top: [.74,.69,.62] }
 };
 
 function hexToRgb01(hex) {
@@ -161,26 +161,105 @@ const GROUND_VS = `
   }
 `;
 
+// Orthographic sun projection. Store height in RGBA8 to avoid requiring
+// depth texture extensions on WebGL 1. Static scenery only needs one pass.
+const SUN = `
+  const vec2 sunSlope = vec2(-0.65, 0.48);
+  vec2 sunUV(vec3 p) {
+    return 0.5 + (p.xz - sunSlope * p.y) / vec2(206.0, 150.0);
+  }
+`;
+
+const SHADOW_VS = `
+  attribute vec3 aPos;
+  varying float height;
+  ${SUN}
+  void main() {
+    height = aPos.y / 64.0;
+    gl_Position = vec4(sunUV(aPos) * 2.0 - 1.0, 1.0 - height * 2.0, 1.0);
+  }
+`;
+
+const SHADOW_FS = `
+  precision highp float;
+  varying float height;
+  void main() { gl_FragColor = vec4(height, 0., 0., 1.); }
+`;
+
+const LIGHTING = `
+  ${SUN}
+  uniform sampler2D uShadow;
+  uniform float uSun;
+  uniform vec3 uFogColor;
+  uniform vec3 uCamPos;
+  uniform float uFogStrength;
+  uniform float uAmbientMult;
+
+  float sunLight(vec3 position) {
+    vec2 uv = sunUV(position);
+    float h = (position.y + 0.48) / 64.0;
+    vec2 d = vec2(0.65 / 1536.0);
+    float lit = step(texture2D(uShadow, uv + d).r, h)
+              + step(texture2D(uShadow, uv - d).r, h)
+              + step(texture2D(uShadow, uv + vec2(d.x, -d.y)).r, h)
+              + step(texture2D(uShadow, uv + vec2(-d.x, d.y)).r, h);
+    return lit * 0.25 * uSun;
+  }
+
+  float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+
+  vec3 air(vec3 color, vec3 point) {
+    float depth = length(uCamPos - point) - max(0., length(uCamPos) - 168.);
+    float haze = smoothstep(85., 355., depth) * uFogStrength;
+    return mix(color, uFogColor, clamp(haze, 0.0, 1.0));
+  }
+`;
+
 const GROUND_FS = `
-  precision mediump float;
+  precision highp float;
   uniform sampler2D uCityTex;
   uniform sampler2D uHeatmap;
   uniform float uShowHeatmap;
   uniform vec2 uWorldSize;
   varying vec2 vUv;
+  ${LIGHTING}
   void main() {
+    vec3 world = vec3((vUv.x - 0.5) * uWorldSize.x, 0., (vUv.y - 0.5) * uWorldSize.y);
     vec3 city = texture2D(uCityTex, vUv).rgb;
+    float light = sunLight(world);
+    city *= (vec3(.62,.71,.83) + vec3(.46,.35,.21) * light) * uAmbientMult;
     vec4 hm = texture2D(uHeatmap, vUv);
-    // Blend RF heatmap softly so roads, yellow dashes, crosswalks, and green parks remain crisp!
-    float blend = uShowHeatmap * hm.a * 0.64;
-    vec3 col = mix(city, hm.rgb, blend);
+    vec3 col = mix(city, hm.rgb, uShowHeatmap * hm.a);
+    float edgeDist = min(70.0 - abs(world.x), 46.0 - abs(world.z));
+    col = mix(col, vec3(0.17, 0.75, 0.82), (1.0 - smoothstep(0.0, 0.32, edgeDist)) * 0.72);
+    gl_FragColor = vec4(air(col, world), 1.0);
+  }
+`;
 
-    // Subtle illuminated outer map rim
-    float edgeDist = min(min(vUv.x, 1.0 - vUv.x) * uWorldSize.x, min(vUv.y, 1.0 - vUv.y) * uWorldSize.y);
-    float border = 1.0 - smoothstep(0.0, 0.45, edgeDist);
-    col = mix(col, vec3(0.24, 0.68, 0.96), border * 0.55);
-
-    gl_FragColor = vec4(col, 1.0);
+const SKY_VS = `
+  attribute vec2 aPos;
+  uniform mat4 uInv;
+  uniform vec3 uEye;
+  varying vec3 vDir;
+  void main() {
+    vec4 end = uInv * vec4(aPos, 1., 1.);
+    vDir = end.xyz - uEye * end.w;
+    gl_Position = vec4(aPos, 1., 1.);
+  }
+`;
+const SKY_FS = `
+  precision highp float;
+  varying vec3 vDir;
+  uniform vec3 uSky;
+  uniform vec3 uHorizon;
+  void main() {
+    vec3 d = normalize(vDir);
+    vec3 sky = mix(uHorizon, uSky, smoothstep(-.04,.45,d.y));
+    gl_FragColor = vec4(sky, 1.);
   }
 `;
 
@@ -204,57 +283,78 @@ const LIT_VS = `
 `;
 
 const LIT_FS = `
-  precision mediump float;
-  uniform vec3 uCamPos;
-  uniform vec3 uFogColor;
-  uniform float uFogStrength;
-  uniform float uAmbientMult;
+  precision highp float;
   varying vec3 vNorm;
   varying vec3 vColor;
   varying vec3 vWorld;
   varying float vStyle;
+  ${LIGHTING}
 
-  float hash21(vec2 p) {
-    p = fract(p * vec2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
+  // The angle of reflected daylight and individually shaded panes distinguish
+  // curtain walls, vertical fins, punched windows and brick storefronts.
+  vec3 facade(vec3 base, vec3 N, vec3 V, float sun) {
+    bool glass = vStyle > 2.5 && vStyle < 3.5;
+    bool steel = vStyle > 1.5 && vStyle < 2.5;
+    bool brick = vStyle > 3.5;
+    float across = abs(N.x) > .5 ? vWorld.z : vWorld.x;
+    // Quantize the wall coordinate before hashing. Even subpixel interpolation
+    // noise on a flat facade would otherwise change its window tint per frame.
+    float wall = floor((abs(N.x) > .5 ? vWorld.x : vWorld.z) * 4. + .5);
+    vec2 tile = vec2(across / (brick ? 2.6 : steel ? 1.6 : 2.1), vWorld.y / 3.15);
+    vec2 f = fract(tile);
+    vec2 edge = min(f, 1.0 - f);
+    float shade = hash21(floor(tile) + wall);
+    float floorShade = hash21(vec2(floor(tile.y), wall));
+    float sill = brick ? .205 : glass ? .04 : steel ? .09 : .16;
+    float jamb = brick ? .19 : glass ? .035 : steel ? .075 : .095;
+    if(vWorld.y < 3.15) { sill = .085; jamb = .08; }
+    float pane = smoothstep(jamb-.028, jamb+.028, edge.x) * smoothstep(sill-.024, sill+.024, edge.y);
+    vec3 R = reflect(-V,N);
+    float sky = clamp(.15 + vWorld.y*.021 + R.y*.17 + R.x*.14, .03,.97);
+    vec3 window = mix(vec3(.08,.15,.22), vec3(.47,.67,.77), sky);
+    if(steel) window *= vec3(.72,.83,.94);
+    if(glass) window *= vec3(.94,1.12,1.18);
+    window *= (.76+.24*shade+.16*floorShade);
+    window += step(.83,shade)*step(.45,f.y) * vec3(.18,.16,.13);
+    window += pow(1.0-clamp(dot(N,V),0.,1.),3.)*.25;
+    window *= vec3(.7,.82,.95) + .22 * sun;
+    window *= 1.0-.28*step(.88-sill*.6, f.y);
+    if(glass || steel) {
+      base *= (.67 + .33*step(.035, edge.y));
+      if(edge.x < jamb) base *= .75 + .5*step(.5,f.x);
+    } else {
+      base *= .92 + .08*floorShade;
+      if(f.y < .045) base *= .68;
+    }
+    return mix(base, window, pane) * (.8+.2*smoothstep(0.,6.,vWorld.y));
   }
 
   void main() {
     vec3 N = normalize(vNorm);
-    vec3 L1 = normalize(vec3(0.55, 0.85, 0.35));
-    vec3 L2 = normalize(vec3(-0.6, 0.38, -0.5));
     vec3 V = normalize(uCamPos - vWorld);
+    vec3 L = normalize(vec3(sunSlope.x, 1., sunSlope.y));
+    float diffuse = max(dot(N, L), 0.);
+    if (vStyle < -0.5) {
+      // Distant city context, outside the editable, RF-modelled plot.
+      vec3 back = vColor * (.76 + diffuse*.37);
+      if(vStyle > -1.5) {
+        vec2 q = abs(fract(vWorld.xz / 32.)-.5);
+        float lane = max(q.x,q.y);
+        back *= .95 - .32 * smoothstep(.36,.38,lane);
+        if(lane > .48 && min(q.x,q.y) < .33 && fract((vWorld.x+vWorld.z)*.2) > .53) back += .13;
 
-    float diff1 = max(dot(N, L1), 0.0);
-    float diff2 = max(dot(N, L2), 0.0);
-    float ambient = (0.40 + 0.14 * max(N.y, 0.0)) * uAmbientMult;
-
-    vec3 col = vColor * (ambient + diff1 * 0.66 * uAmbientMult + diff2 * 0.22);
-
-    // Architectural glowing window grid on building sides (aStyle > 0.5)
-    if (vStyle > 0.5 && abs(N.y) < 0.25) {
-      float horiz = abs(N.x) > 0.5 ? vWorld.z : vWorld.x;
-      float vert = vWorld.y;
-      vec2 cell = vec2(horiz * 0.48, vert * 0.38);
-      vec2 f = fract(cell);
-      vec2 id = floor(cell);
-      float inWin = step(0.18, f.x) * step(f.x, 0.82) * step(0.24, f.y) * step(f.y, 0.78);
-      float aboveGround = step(2.4, vert);
-      float lit = step(0.40, hash21(id + vec2(3.1, 7.7)));
-      float glow = inWin * aboveGround * (0.20 + 0.80 * lit);
-      vec3 winCol = mix(vec3(0.25, 0.55, 0.84), vec3(0.62, 0.90, 1.0), lit);
-      col = mix(col, winCol, glow * 0.44);
+      } else if (N.y < .5) {
+        vec2 pane = fract(vec2((vWorld.x+vWorld.z)*.39,vWorld.y*.31));
+        back *= .97-.27*step(.15,pane.x)*step(.32,pane.y);
+      }
+      gl_FragColor = vec4(air(mix(back * uAmbientMult, uFogColor,.35), vWorld),1.);
+      return;
     }
-
-    float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0);
-    col += vec3(0.15, 0.32, 0.50) * rim * 0.20;
-
-    float dist = length(uCamPos - vWorld);
-    float fog = smoothstep(130.0, 290.0, dist) * uFogStrength;
-    col = mix(col, uFogColor, clamp(fog, 0.0, 0.86));
-
-    gl_FragColor = vec4(col, 1.0);
+    float sunlight = sunLight(vWorld);
+    vec3 ambient = vec3(.57,.65,.76) + max(N.y,0.) * .12;
+    vec3 col = vColor * (ambient + diffuse * sunlight * vec3(.61,.5,.34));
+    if (vStyle > 0.5 && abs(N.y) < 0.25) col = facade(col, N, V, sunlight);
+    gl_FragColor = vec4(air(col * uAmbientMult, vWorld), 1.);
   }
 `;
 
@@ -305,7 +405,7 @@ export class SimRenderer3D {
     this.hudCtx = hudCanvas.getContext('2d');
     this.gl = glCanvas.getContext('webgl', { antialias: true, alpha: false, preserveDrawingBuffer: true });
 
-    this.dpr = window.devicePixelRatio || 1;
+    this.dpr = Math.min(2, window.devicePixelRatio || 1);
     this.cssW = 1;
     this.cssH = 1;
 
@@ -324,14 +424,14 @@ export class SimRenderer3D {
       goalCarPitch: 0.05,
       carFov: 64,
       smoothedCarHeading: 0.0,
-      azimuth: 0.56,
-      elevation: 0.56,
-      distance: 132,
-      target: [2, 5, 4],
-      goalAzimuth: 0.56,
-      goalElevation: 0.56,
-      goalDistance: 132,
-      goalTarget: [2, 5, 4],
+      azimuth: 0.39,
+      elevation: 0.67,
+      distance: 154,
+      target: [3, 10, 0],
+      goalAzimuth: 0.39,
+      goalElevation: 0.67,
+      goalDistance: 154,
+      goalTarget: [3, 10, 0],
       autoOrbit: false
     };
 
@@ -341,8 +441,8 @@ export class SimRenderer3D {
 
     this.cityTex = null;
     this.cityMapCanvas = document.createElement('canvas');
-    this.cityMapCanvas.width = 1024;
-    this.cityMapCanvas.height = 1024;
+    this.cityMapCanvas.width = 2048;
+    this.cityMapCanvas.height = 2048;
     this.lastCityWorldRef = null;
 
     this.heatmapTex = null;
@@ -351,8 +451,100 @@ export class SimRenderer3D {
     this.hmBytes = null;
     this.lastHeatmapRef = null;
 
-    if (this.gl) this._initGL();
+    if (this.gl) {
+      try {
+        this._initGL();
+      } catch (error) {
+        console.warn('3D rendering unavailable. Switching to the 2D map.', error);
+        this.gl = null;
+      }
+    }
   }
+
+  _initDaylight() {
+    const gl = this.gl;
+    this.staticBuf = gl.createBuffer();
+    this.skyProgram = createProgram(gl, SKY_VS, SKY_FS);
+    this.skyBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.skyBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 3,-1, -1,3]), gl.STATIC_DRAW);
+    this.sky = { pos: gl.getAttribLocation(this.skyProgram, 'aPos') };
+    for (const name of ['uInv','uEye','uSky','uHorizon']) {
+      this.sky[name] = gl.getUniformLocation(this.skyProgram, name);
+    }
+    for (const [prog, locations] of [[this.progLit, this.locLit], [this.progGround, this.locGround]]) {
+      for (const name of ['uShadow','uSun','uFogColor','uCamPos','uFogStrength','uAmbientMult']) {
+        locations[name] = gl.getUniformLocation(prog, name);
+      }
+    }
+    this.shadowProgram = createProgram(gl, SHADOW_VS, SHADOW_FS);
+    this.shadowPos = gl.getAttribLocation(this.shadowProgram, 'aPos');
+    this.shadowTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.shadowTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1536, 1536, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    this.shadowFrame = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowFrame);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.shadowTex, 0);
+    const depth = gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, 1536, 1536);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+      throw new Error('Shadow framebuffer unavailable');
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  _updateScenery(world) {
+    // Infrastructure edits and 2D dragging bump the map revision. The builder
+    // also inserts/removes individual trees and buildings without rebuilding roads.
+    const key = [world.mapRevision, world.buildings.length, world.trees.length].join('/');
+    if (this.staticWorld === world && this.sceneryKey === key) return;
+    this.staticWorld = world;
+    this.sceneryKey = key;
+    const gl = this.gl;
+    const mesh = [];
+    this._buildPlatform(mesh, world);
+    this._buildBuildings(mesh, world.buildings);
+    this._buildTrees(mesh, world.trees);
+    this._buildLamps(mesh, world.lamps);
+    const shadowCount = mesh.length / 10;
+    this._buildBackdrop(mesh, world);
+    this.staticCount = mesh.length / 10;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.staticBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(mesh), gl.STATIC_DRAW);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowFrame);
+    gl.viewport(0, 0, 1536, 1536);
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.useProgram(this.shadowProgram);
+    gl.enableVertexAttribArray(this.shadowPos);
+    gl.vertexAttribPointer(this.shadowPos, 3, gl.FLOAT, false, 40, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, shadowCount);
+    gl.disableVertexAttribArray(this.shadowPos);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+  }
+
+  _drawSky(sky, horizon) {
+    const gl = this.gl;
+    gl.useProgram(this.skyProgram);
+    gl.uniformMatrix4fv(this.sky.uInv, false, this.invViewProj);
+    gl.uniform3fv(this.sky.uEye, this.eyePos);
+    gl.uniform3fv(this.sky.uSky, sky);
+    gl.uniform3fv(this.sky.uHorizon, horizon);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.skyBuf);
+    gl.enableVertexAttribArray(this.sky.pos);
+    gl.vertexAttribPointer(this.sky.pos, 2, gl.FLOAT, false, 0, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.disableVertexAttribArray(this.sky.pos);
+  }
+
 
   _initGL() {
     const gl = this.gl;
@@ -421,13 +613,14 @@ export class SimRenderer3D {
       uViewProj: gl.getUniformLocation(this.progUnlit, 'uViewProj')
     };
     this.unlitBuf = gl.createBuffer();
+    this._initDaylight();
   }
 
   /**
    * Paint the crisp smart-city street, sidewalk, crosswalk, and park ground texture once per scenario.
    */
   _uploadCityGroundTexture(world) {
-    const rev = world.mapRevision || 0;
+    const rev = (world.mapRevision || 0) + '/' + world.buildings.length;
     if (this.lastCityWorldRef === world && this.lastCityMapRev === rev) return;
     this.lastCityWorldRef = world;
     this.lastCityMapRev = rev;
@@ -439,7 +632,7 @@ export class SimRenderer3D {
     const sy = H / WORLD_H;
 
     // Base urban concrete / architectural plot ground
-    ctx.fillStyle = world.isBlankMap ? '#101a2c' : '#151f31';
+    ctx.fillStyle = world.isBlankMap ? '#80969d' : '#c5c6b6';
     ctx.fillRect(0, 0, W, H);
 
     // Subtle 10m urban block grid (clearer on Blank Map so plot coordinates are easy to judge)
@@ -454,9 +647,9 @@ export class SimRenderer3D {
 
     // Parks & green lawns
     for (const pk of world.parks || []) {
-      ctx.fillStyle = '#193b2a';
+      ctx.fillStyle = '#99bd67';
       ctx.fillRect(pk.x * sx, pk.y * sy, pk.w * sx, pk.h * sy);
-      ctx.strokeStyle = '#2d6a4f';
+      ctx.strokeStyle = '#779655';
       ctx.lineWidth = 3;
       ctx.strokeRect(pk.x * sx, pk.y * sy, pk.w * sx, pk.h * sy);
 
@@ -470,8 +663,14 @@ export class SimRenderer3D {
     const hRoads = roads.filter((r) => r.orient === 'h');
     const vRoads = roads.filter((r) => r.orient === 'v');
 
+    for (const tree of world.trees) {
+      ctx.fillStyle = '#96ae6a';
+      ctx.beginPath();
+      ctx.ellipse(tree.x*sx, tree.y*sy, tree.radius*sx*.94, tree.radius*sy*.94, 0, 0, Math.PI*2);
+      ctx.fill();
+    }
     // Concrete Sidewalk Borders along road segments
-    ctx.fillStyle = '#2c3a50';
+    ctx.fillStyle = '#dde0db';
     for (const r of roads) {
       const { start, end } = getRoadBounds(r);
       const sPad = Math.max(0, start - 2.2);
@@ -487,14 +686,14 @@ export class SimRenderer3D {
         if (!roadsCross(hr, vr)) continue;
         const apronV = vr.width + 9.2;
         const apronH = hr.width + 9.2;
-        ctx.fillStyle = '#2c3a50';
+        ctx.fillStyle = '#dde0db';
         ctx.fillRect((vr.pos - apronV * 0.5) * sx, (hr.pos - (hr.width + 4.4) * 0.5) * sy, apronV * sx, (hr.width + 4.4) * sy);
         ctx.fillRect((vr.pos - (vr.width + 4.4) * 0.5) * sx, (hr.pos - apronH * 0.5) * sy, (vr.width + 4.4) * sx, apronH * sy);
       }
     }
 
     // Dark Asphalt Road Segments
-    ctx.fillStyle = '#111827';
+    ctx.fillStyle = '#414852';
     for (const r of roads) {
       const { start, end } = getRoadBounds(r);
       if (r.orient === 'h') ctx.fillRect(start * sx, (r.pos - r.width * 0.5) * sy, (end - start) * sx, r.width * sy);
@@ -523,7 +722,7 @@ export class SimRenderer3D {
     ctx.save();
     ctx.strokeStyle = 'rgba(250, 204, 21, 0.65)';
     ctx.lineWidth = 3;
-    ctx.setLineDash([24, 18]);
+    ctx.setLineDash([36, 24]);
     for (const r of roads) {
       const { start, end } = getRoadBounds(r);
       ctx.beginPath();
@@ -538,7 +737,7 @@ export class SimRenderer3D {
       for (const vr of vRoads) {
         if (!roadsCross(hr, vr)) continue;
 
-        ctx.fillStyle = '#141d2e';
+        ctx.fillStyle = '#424850';
         ctx.fillRect((vr.pos - vr.width * 0.5 - 4.2) * sx, (hr.pos - hr.width * 0.5) * sy, (vr.width + 8.4) * sx, hr.width * sy);
         ctx.fillRect((vr.pos - vr.width * 0.5) * sx, (hr.pos - hr.width * 0.5 - 4.2) * sy, vr.width * sx, (hr.width + 8.4) * sy);
 
@@ -562,6 +761,15 @@ export class SimRenderer3D {
       }
     }
 
+    // Fine-grained pavement and contact darkening, baked once per map edit.
+    for (const b of world.buildings) {
+      ctx.save();
+      ctx.shadowBlur = 18;
+      ctx.shadowColor = '#1c273f88';
+      ctx.fillStyle = '#727e7c';
+      ctx.fillRect(b.x*sx,b.y*sy,b.w*sx,b.h*sy);
+      ctx.restore();
+    }
     // Crisp outer boundary line painted directly on the map perimeter
     ctx.strokeStyle = world.isBlankMap ? 'rgba(56, 189, 248, 0.85)' : 'rgba(148, 163, 184, 0.35)';
     ctx.lineWidth = world.isBlankMap ? 6 : 3;
@@ -570,11 +778,13 @@ export class SimRenderer3D {
     const gl = this.gl;
     gl.bindTexture(gl.TEXTURE_2D, this.cityTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
   }
 
   resize() {
     const rect = this.canvas.parentElement.getBoundingClientRect();
-    this.dpr = window.devicePixelRatio || 1;
+    this.dpr = Math.min(2, window.devicePixelRatio || 1);
     this.cssW = Math.max(1, rect.width);
     this.cssH = Math.max(1, rect.height);
     this.canvas.width = Math.max(1, Math.floor(this.cssW * this.dpr));
@@ -651,10 +861,10 @@ export class SimRenderer3D {
 
     this.camera.mode = 'orbit';
     if (preset === 'hero') {
-      this.camera.goalAzimuth = 0.56;
-      this.camera.goalElevation = 0.54;
-      this.camera.goalDistance = 132;
-      this.camera.goalTarget = [4, 5, 6];
+      this.camera.goalAzimuth = 0.39;
+      this.camera.goalElevation = 0.67;
+      this.camera.goalDistance = 154;
+      this.camera.goalTarget = [3, 10, 0];
     } else if (preset === 'street') {
       this.camera.goalAzimuth = 0.25;
       this.camera.goalElevation = 0.22;
@@ -700,6 +910,11 @@ export class SimRenderer3D {
       return;
     }
     this.camera.goalDistance = Math.max(36, Math.min(245, this.camera.goalDistance * factor));
+  }
+
+  _aspectScale() {
+    const aspect = this.cssW / Math.max(1, this.cssH);
+    return Math.max(.88, Math.min(1.7, 1.05 / aspect));
   }
 
   panBy(dxScreen, dyScreen) {
@@ -800,7 +1015,7 @@ export class SimRenderer3D {
       this.camera.target[i] += (this.camera.goalTarget[i] - this.camera.target[i]) * k;
     }
 
-    const r = this.camera.distance;
+    const r = this.camera.distance * this._aspectScale();
     const cosE = Math.cos(this.camera.elevation);
     const sinE = Math.sin(this.camera.elevation);
     this.eyePos = [
@@ -842,6 +1057,8 @@ export class SimRenderer3D {
   }
 
   hitTestEntity3D(sx, sy, world) {
+    const tag = this.labelHits?.find(r => sx>=r.x && sx<=r.x+r.w && sy>=r.y && sy<=r.y+r.h);
+    if (tag) return { entity: tag.entity, label: true };
     const all = [
       ...world.receivers.map((e) => ({ entity: e, z: e.z || 1.6 })),
       ...world.uavs.map((e) => ({ entity: e, z: e.z || 28 })),
@@ -885,7 +1102,7 @@ export class SimRenderer3D {
       out[off]     = COLORMAP_LUT[idx];
       out[off + 1] = COLORMAP_LUT[idx + 1];
       out[off + 2] = COLORMAP_LUT[idx + 2];
-      out[off + 3] = 240;
+      out[off + 3] = 255;
     }
 
     gl.bindTexture(gl.TEXTURE_2D, this.heatmapTex);
@@ -902,24 +1119,35 @@ export class SimRenderer3D {
     this._uploadCityGroundTexture(world);
     this._uploadHeatmap(heatmap);
 
-    // Dynamic atmospheric sky & fog tint matching current weather (+ subtle storm lightning flash!)
-    const weather = params.weather || { preset: 'clear', type: 'clear', lightningFlash: 0 };
+    this._updateScenery(world);
+    const weather = params.weather || { preset: 'clear' };
     const wp = WEATHER_PRESETS[weather.preset] || WEATHER_PRESETS.clear;
-    const flash = (weather.lightningFlash || 0) * 0.36;
-    const skyR = Math.min(1, wp.skyRgb[0] + flash * 0.7);
-    const skyG = Math.min(1, wp.skyRgb[1] + flash * 0.8);
-    const skyB = Math.min(1, wp.skyRgb[2] + flash);
-    const fogCol = [Math.min(1, wp.fogRgb[0] + flash * 0.5), Math.min(1, wp.fogRgb[1] + flash * 0.6), Math.min(1, wp.fogRgb[2] + flash * 0.7)];
-
-    gl.clearColor(skyR, skyG, skyB, 1.0);
+    const flash = (weather.lightningFlash || 0) * .38;
+    const cloud = ({clear:0, windy:.2, rain:.54, snow:.42, storm:.84})[weather.preset] || 0;
+    const sky = [.32, .64, .89].map((c,i) => c*(1-cloud) + wp.skyRgb[i]*cloud + flash);
+    const fog = [.87, .92, .95].map((c,i) => c*(1-.82*cloud) + wp.fogRgb[i]*cloud + flash);
+    const light = (loc) => {
+      gl.uniform3fv(loc.uCamPos, this.eyePos);
+      gl.uniform3fv(loc.uFogColor, fog);
+      gl.uniform1f(loc.uFogStrength, wp.fogStrength + cloud*.6);
+      gl.uniform1f(loc.uAmbientMult, wp.ambientMult + flash);
+      gl.uniform1f(loc.uSun, 1 - cloud);
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, this.shadowTex);
+      gl.uniform1i(loc.uShadow, 2);
+    };
+    gl.clearColor(...sky, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    this._drawSky(sky, fog);
+
 
     // --- 1. Ground Street + RF Heatmap Plane ---
     gl.disable(gl.BLEND);
     gl.depthMask(true);
     gl.useProgram(this.progGround);
+    light(this.locGround);
     gl.uniformMatrix4fv(this.locGround.uViewProj, false, this.viewProj);
-    gl.uniform1f(this.locGround.uShowHeatmap, params.showHeatmap ? 1.0 : 0.0);
+    gl.uniform1f(this.locGround.uShowHeatmap, params.showHeatmap ? params.heatOpacity : 0.0);
     gl.uniform2f(this.locGround.uWorldSize, WORLD_W, WORLD_H);
 
     gl.activeTexture(gl.TEXTURE0);
@@ -941,44 +1169,33 @@ export class SimRenderer3D {
 
     // --- 2. Solid Lit 3D Geometry ---
     const litVerts = [];
-    this._buildPlatform(litVerts, world);
-    this._buildBuildings(litVerts, world.buildings);
-    this._buildTrees(litVerts, world.trees);
-    this._buildLamps(litVerts, world.lamps);
     this._buildTrafficLightsSolid(litVerts, world.trafficNet);
     this._buildTransmitters(litVerts, world.transmitters);
     this._buildRisesSolid(litVerts, world.rises, params);
     this._buildUavsSolid(litVerts, world.uavs, params, povDroneId);
     this._buildReceiversSolid(litVerts, world.receivers, params, povCarId);
 
+    gl.useProgram(this.progLit);
+    gl.uniformMatrix4fv(this.locLit.uViewProj, false, this.viewProj);
+    light(this.locLit);
+    const drawMesh = (buffer, count) => {
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+      const { aPos, aNorm, aColor, aStyle } = this.locLit;
+      for (const attr of [aPos, aNorm, aColor, aStyle]) gl.enableVertexAttribArray(attr);
+      gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 40, 0);
+      gl.vertexAttribPointer(aNorm, 3, gl.FLOAT, false, 40, 12);
+      gl.vertexAttribPointer(aColor, 3, gl.FLOAT, false, 40, 24);
+      gl.vertexAttribPointer(aStyle, 1, gl.FLOAT, false, 40, 36);
+      gl.drawArrays(gl.TRIANGLES, 0, count);
+      for (const attr of [aPos, aNorm, aColor, aStyle]) gl.disableVertexAttribArray(attr);
+    };
+    drawMesh(this.staticBuf, this.staticCount);
     if (litVerts.length > 0) {
-      const litArr = new Float32Array(litVerts);
-      gl.useProgram(this.progLit);
-      gl.uniformMatrix4fv(this.locLit.uViewProj, false, this.viewProj);
-      gl.uniform3fv(this.locLit.uCamPos, this.eyePos);
-      gl.uniform3fv(this.locLit.uFogColor, fogCol);
-      gl.uniform1f(this.locLit.uFogStrength, wp.fogStrength);
-      gl.uniform1f(this.locLit.uAmbientMult, wp.ambientMult + flash * 0.9);
-
       gl.bindBuffer(gl.ARRAY_BUFFER, this.litBuf);
-      gl.bufferData(gl.ARRAY_BUFFER, litArr, gl.DYNAMIC_DRAW);
-
-      const stride = 40;
-      gl.enableVertexAttribArray(this.locLit.aPos);
-      gl.vertexAttribPointer(this.locLit.aPos, 3, gl.FLOAT, false, stride, 0);
-      gl.enableVertexAttribArray(this.locLit.aNorm);
-      gl.vertexAttribPointer(this.locLit.aNorm, 3, gl.FLOAT, false, stride, 12);
-      gl.enableVertexAttribArray(this.locLit.aColor);
-      gl.vertexAttribPointer(this.locLit.aColor, 3, gl.FLOAT, false, stride, 24);
-      gl.enableVertexAttribArray(this.locLit.aStyle);
-      gl.vertexAttribPointer(this.locLit.aStyle, 1, gl.FLOAT, false, stride, 36);
-
-      gl.drawArrays(gl.TRIANGLES, 0, litArr.length / 10);
-      gl.disableVertexAttribArray(this.locLit.aPos);
-      gl.disableVertexAttribArray(this.locLit.aNorm);
-      gl.disableVertexAttribArray(this.locLit.aColor);
-      gl.disableVertexAttribArray(this.locLit.aStyle);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(litVerts), gl.DYNAMIC_DRAW);
+      drawMesh(this.litBuf, litVerts.length / 10);
     }
+
 
     // --- 3. Translucent & Glowing 3D RF + Weather Effects ---
     const triVerts = [];
@@ -987,6 +1204,11 @@ export class SimRenderer3D {
     for (const ris of world.rises) {
       const cfg = telemetry && telemetry.risConfigs.get(ris.id);
       this._buildRisMetaAtoms(triVerts, ris, cfg ? cfg.theta : null, params);
+    }
+    for (const rx of world.receivers) {
+      if (rx.id === povCarId) continue;
+      const car = rx.rxType === 'car';
+      this._pushDisc(triVerts, to3D(rx.x+.35,rx.y-.22,.05), car ? 1.73 : .55, 14, [.04,.08,.14,.27]);
     }
     this._buildTrafficLightGlows(triVerts, world.trafficNet);
     this._buildUavEffects(triVerts, lineVerts, world.uavs, telemetry, params, povDroneId);
@@ -1045,7 +1267,7 @@ export class SimRenderer3D {
       v(p0); v(p1); v(p2);
       v(p0); v(p2); v(p3);
     };
-    quad([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], [0, 1, 0], topCol, 0);
+    quad([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], [0, 1, 0], topCol, style < 0 ? style : 0);
     quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], [0, 0, 1], sideCol, style);
     quad([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [0, 0, -1], sideCol, style);
     quad([x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [1, 0, 0], sideCol, style);
@@ -1109,19 +1331,110 @@ export class SimRenderer3D {
     }
   }
 
-  _buildBuildings(out, buildings) {
-    for (const b of buildings) {
-      const mat = MAT_RGB[b.material] || MAT_RGB.concrete;
-      const h = b.height || 20;
-      const cx = b.x + b.w * 0.5 - WORLD_W * 0.5;
-      const cz = b.y + b.h * 0.5 - WORLD_H * 0.5;
-      this._pushBox(out, cx, h * 0.5, cz, b.w, h, b.h, mat.side, mat.top, 1.0);
-      this._pushBox(out, cx, h + 0.35, cz, Math.max(1, b.w - 0.8), 0.7, Math.max(1, b.h - 0.8), mat.top, [mat.top[0] * 1.15, mat.top[1] * 1.15, mat.top[2] * 1.15], 0);
-      if (b.w >= 11 && b.h >= 10) {
-        this._pushBox(out, cx - b.w * 0.14, h + 1.5, cz - b.h * 0.12, b.w * 0.34, 2.0, b.h * 0.34, [0.14, 0.19, 0.28], [0.22, 0.29, 0.40], 0);
+  _buildBackdrop(out, world) {
+    const ground = [0.68, 0.74, 0.74];
+    this._pushBox(out, 0, -4, 0, 900, 2, 900, ground, ground, -1);
+    if (world.isBlankMap) return;
+    // Keep nearby context low so no outside towers obscure the editable city.
+    // Use a local generator so the render pass never consumes simulation RNG.
+    let seed = 113;
+    const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+    for (let x = -272; x < 280; x += 32) {
+      for (let z = -272; z < 280; z += 32) {
+        const d = Math.max(Math.abs(x) - 70, Math.abs(z) - 46);
+        if (d < 17 || Math.hypot(x, z) > 280 || random() < 0.14) continue;
+        const h = Math.min(d * .32, 5 + random() * 36);
+        const tone = .45 + random() * .22;
+        const side = [tone, tone + .08, tone + .14];
+        const roof = [tone + .13, tone + .18, tone + .21];
+        this._pushBox(out, x, h/2 - 3, z, 12+random()*11, h, 11+random()*12, side, roof, -2);
+        this._pushBox(out, x-2, h-2.2, z+1, 6, 1.6, 5, side, roof, -2);
       }
     }
   }
+
+  _buildBuildings(out, buildings) {
+    const frame = [.80,.82,.79], metal = [.48,.54,.56], dark = [.19,.27,.32];
+    for (const b of buildings) {
+      const mat = MAT_RGB[b.material] || MAT_RGB.concrete;
+      const h = b.height || 20;
+      const cx = b.x + b.w * .5 - WORLD_W * .5;
+      const cz = b.y + b.h * .5 - WORLD_H * .5;
+      const box = (x,y,z,w,dy,d,side,top=side) =>
+        this._pushBox(out, cx+x, y, cz+z, w,dy,d,side,top);
+      this._pushBox(out, cx,h/2,cz,b.w,h,b.h,mat.side,mat.top,mat.style);
+      // Slab edge, ground-floor canopy and inset roof parapet.
+      const trim = b.material === 'steel' ? metal : frame;
+      box(0,h-.23,0,b.w+.16,.34,b.h+.16,trim);
+      box(0,3.15,0,b.w+.5,.25,b.h+.5,metal,trim);
+      for (const sign of [-1,1]) {
+        box(0,h+.25,sign*(b.h/2-.16),b.w,.5,.32,metal,trim);
+        box(sign*(b.w/2-.16),h+.25,0,.32,.5,b.h-.64,metal,trim);
+        for (const end of [-1,1]) {
+          box(sign*(b.w/2-.14),h/2,end*(b.h/2-.14),.32,h,.32,mat.side,trim);
+        }
+      }
+      if (b.w < 7 || b.h < 7) continue;
+      const w = Math.min(5,b.w*.34), d = Math.min(4,b.h*.33);
+      box(-b.w*.19,h+1,-b.h*.14,w,2,d,metal,frame);
+      box(-b.w*.19,h+2.07,-b.h*.14,w+.12,.14,d+.12,trim);
+      for (let i=0; i<(b.h>10 ? 3 : 2); i++) {
+        const z = i*1.72-b.h*.24;
+        box(b.w*.23,h+.46,z,1.8,.92,1.44,metal,frame);
+        box(b.w*.23,h+.94,z,1.2,.06,.93,dark);
+        for (const offset of [-.3,0,.3]) box(b.w*.23+offset,h+.99,z,.09,.04,.96,metal);
+      }
+      if (b.material === 'concrete' || b.material === 'brick') {
+        // Green-roof planters are decorative, distinct from RF foliage.
+        box(-b.w*.15,h+.18,b.h*.26,b.w*.56,.36,1.8,metal,frame);
+        box(-b.w*.15,h+.4,b.h*.26,b.w*.54,.28,1.55,[.33,.52,.24],[.51,.68,.26]);
+        for(let i=0;i<4;i++) {
+          this._crown(out,cx-b.w*.35+i*b.w*.13,h+.62,cz+b.h*.26,.65,.58,.04*i,b.x+i);
+        }
+      } else if (b.w >= 11) {
+        // Small photovoltaic modules separated by aluminum rails.
+        for (let i=0; i<4; i++) {
+          const x = -b.w*.38 + i*b.w*.125;
+          box(x,h+.23,b.h*.28,b.w*.119,.23,b.h*.19,metal,[.13,.29,.43]);
+          box(x,h+.36,b.h*.28,b.w*.12,.04,.045,frame);
+        }
+      }
+      if (b.material === 'steel') {
+        box(-b.w*.19,h+3.75,-b.h*.14,.16,3.4,.16,frame);
+        box(-b.w*.19,h+5.5,-b.h*.14,.32,.38,.32,[1,.32,.23]);
+      }
+    }
+  }
+
+  // Irregular rings of flat-shaded triangles give each crown its own silhouette.
+  _crown(out, cx, cy, cz, r, ry, tint, seed) {
+    const rings = [];
+    for (let j=0; j<=5; j++) {
+      const ring = [];
+      const a = Math.PI * j / 5;
+      for (let i=0; i<8; i++) {
+        const t = i*Math.PI/4 + j*.35;
+        const rad = r * Math.sin(a) * (1 + .14*Math.sin(seed + i*11+j*21));
+        ring.push([cx+rad*Math.sin(t),cy+ry*Math.cos(a),cz+rad*Math.cos(t)]);
+      }
+      rings.push(ring);
+    }
+    const tri = (a,b,c) => {
+      const x=b[0]-a[0], y=b[1]-a[1], z=b[2]-a[2];
+      const u=c[0]-a[0], v=c[1]-a[1], w=c[2]-a[2];
+      const norm = [y*w-z*v,z*u-x*w,x*v-y*u];
+      const green = [.23+tint,.51+tint,.21+tint*.4];
+      for(const p of [a,b,c]) out.push(...p,...norm,...green,0);
+    };
+    for(let j=0; j<5; j++) {
+      for(let i=0; i<8; i++) {
+        const n=(i+1)%8, a=rings[j], b=rings[j+1];
+        if (j>0) tri(a[i],b[i],a[n]);
+        if (j<4) tri(a[n],b[i],b[n]);
+      }
+    }
+  }
+
 
   _buildTrees(out, trees) {
     if (!trees) return;
@@ -1137,11 +1450,12 @@ export class SimRenderer3D {
         this._pushPyramid(out, p[0], trunkH * 0.8 + tr.height * 0.22, p[2], tr.radius * 0.72, tr.height * 0.36, [0.12, 0.46, 0.26]);
         this._pushPyramid(out, p[0], trunkH * 0.8 + tr.height * 0.42, p[2], tr.radius * 0.48, tr.height * 0.30, [0.16, 0.55, 0.32]);
       } else {
-        // Layered rounded deciduous foliage crown
-        const r = tr.radius;
-        const cY = trunkH + r * 0.72;
-        this._pushBox(out, p[0], cY, p[2], r * 1.55, r * 1.15, r * 1.55, [0.11, 0.44, 0.23], [0.18, 0.58, 0.31], 0);
-        this._pushBox(out, p[0], cY + r * 0.52, p[2], r * 1.05, r * 0.75, r * 1.05, [0.16, 0.54, 0.29], [0.24, 0.68, 0.36], 0);
+        const r = tr.radius, h = tr.height;
+        const seed = tr.x*7 + tr.y*17;
+        const tint = .09*Math.sin(seed);
+        this._crown(out,p[0],h*.66,p[2],r*.95,h*.34,tint,seed);
+        this._crown(out,p[0]-.48*r,h*.58,p[2]+r*.35,r*.64,h*.24,tint+.035,seed+21);
+        this._crown(out,p[0]+.48*r,h*.68,p[2]-r*.25,r*.65,h*.25,tint+.07,seed+11);
       }
     }
   }
@@ -1670,7 +1984,7 @@ export class SimRenderer3D {
       const a1 = [a[0] + rx * radius, a[1] + ry * radius, a[2] + rz * radius];
       const b0 = [b[0] - rx * radius, b[1] - ry * radius, b[2] - rz * radius];
       const b1 = [b[0] + rx * radius, b[1] + ry * radius, b[2] + rz * radius];
-      const c = [...rgb, alpha * 0.36];
+      const c = [...rgb, alpha * 0.58];
       triOut.push(...a0, ...c, ...b0, ...c, ...b1, ...c, ...a0, ...c, ...b1, ...c, ...a1, ...c);
     };
     pushRibbon(px, py, pz);
@@ -1816,81 +2130,97 @@ export class SimRenderer3D {
     ctx.scale(this.dpr, this.dpr);
     ctx.clearRect(0, 0, this.cssW, this.cssH);
 
-    const drawTag = (pos3D, text, accent, selected = false) => {
-      const sp = this.projectToScreen(pos3D);
-      if (!sp || sp.x < -80 || sp.x > this.cssW + 80 || sp.y < -40 || sp.y > this.cssH + 40) return;
-
-      ctx.font = '700 10px "SF Mono", Menlo, monospace';
-      const w = ctx.measureText(text).width + 14;
-      const h = 18;
-      const x = sp.x - w / 2;
-      const y = sp.y - 16 - h / 2;
-
-      ctx.fillStyle = selected ? 'rgba(15, 28, 52, 0.96)' : 'rgba(7, 11, 20, 0.86)';
-      ctx.strokeStyle = selected ? '#ffffff' : accent;
-      ctx.lineWidth = selected ? 1.8 : 1.1;
-      ctx.beginPath();
-      ctx.roundRect(x, y, w, h, 5);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = '#f8fafc';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(text, sp.x, y + h / 2 + 0.5);
+    // Labels use projected world anchors. Reserve space for the camera controls,
+    // then try nearby slots above and below each anchor before hiding a label.
+    this.labelHits = [];
+    const small = this.cssW < 540;
+    const minY = povDrone || povCar ? 108 : 68;
+    const maxY = this.cssH - (small ? 58 : 78);
+    const labels = [];
+    const add = (entity, value, color, height) => {
+      if (!params.showLabels || entity === povDrone || entity === povCar) return;
+      const p = this.projectToScreen(to3D(entity.x, entity.y, height));
+      if (!p || p.x < 0 || p.x > this.cssW || p.y < 0 || p.y > this.cssH) return;
+      labels.push({ entity, p, color, value, selected: entity.id === uiState.selectedId });
     };
-
     for (const tx of world.transmitters) {
-      const isTxOff = params.txMode === 'tx_off';
-      drawTag(
-        to3D(tx.x, tx.y, (tx.z || 18) + 2.5),
-        isTxOff ? `${tx.label} (OFF)` : `${tx.label} • ${tx.z.toFixed(0)}m`,
-        isTxOff ? '#94a3b8' : '#f59e0b',
-        uiState.selectedId === tx.id
-      );
+      const off = params.txMode === 'tx_off' || tx.active === false;
+      add(tx, off ? 'Off' : tx.z.toFixed(0)+' m', off ? '#94a3b8' : '#ffba42', tx.z + 2.2);
     }
     for (const ris of world.rises) {
-      drawTag(
-        to3D(ris.x, ris.y, (ris.z || 14) + 3.4),
-        params.risMode === 'off' ? `${ris.label} (OFF)` : `${ris.label} • ${ris.z.toFixed(0)}m`,
-        params.risMode === 'off' ? '#94a3b8' : '#38bdf8',
-        uiState.selectedId === ris.id
-      );
+      const off = params.risMode === 'off' || !ris.active;
+      add(ris, off ? 'Off' : ris.z.toFixed(0)+' m', off ? '#94a3b8' : '#56cfff', ris.z + 3);
     }
     for (const uav of world.uavs) {
-      if (povDrone && uav.id === povDrone.id) continue;
-      const isBs = uav.role === 'bs';
-      const haltedTxt = uav.halted ? `🛑 ${uav.label} • HALTED (${uav.haltedObstacle || 'OBSTACLE'})` : `✈ ${uav.label} (${isBs ? 'BS' : 'RIS'} • ${uav.z.toFixed(0)}m)`;
-      drawTag(
-        to3D(uav.x, uav.y, (uav.z || 28) + 2.2),
-        haltedTxt,
-        uav.halted ? '#f87171' : (isBs ? '#fb923c' : '#a78bfa'),
-        uiState.selectedId === uav.id
-      );
+      const bs = uav.role === 'bs';
+      add(uav, uav.halted ? 'Halted' : (bs ? 'BS  ' : 'RIS  ')+uav.z.toFixed(0)+' m',
+        uav.halted ? '#ff8b89' : bs ? '#ffa965' : '#cda3ff', uav.z + 1);
     }
-
-    const rxMap = new Map((telemetry ? telemetry.rxResults : []).map((r) => [r.rx.id, r]));
-    for (const rx of world.receivers) {
-      if (povCar && rx.id === povCar.id) continue;
-      const res = rxMap.get(rx.id);
-      const icon = rx.rxType === 'car' ? '🚗' : '🚶';
-      const dbm = res ? `${res.totalDbm.toFixed(0)} dBm` : '';
-      let tagText = `${icon} ${rx.label} • ${dbm}`;
-      let tagAccent = rx.color;
-      if (rx.rxType === 'person') {
-        if (rx.pauseTimer > 0) {
-          tagText = `🛑 ${rx.label} • Stopped (${rx.lastObstacleHit || 'Obstacle'})`;
-          tagAccent = '#fbbf24';
-        } else if (rx.waitingCrosswalk) {
-          tagText = `⏳ ${rx.label} • Wait @ Crosswalk`;
-          tagAccent = '#fbbf24';
-        } else if (rx.onCrosswalk) {
-          tagText = `🚸 ${rx.label} • Crosswalk • ${dbm}`;
-        } else if (rx.turnNoticeTimer > 0) {
-          tagText = `↺ ${rx.label} • Turned • ${dbm}`;
-        }
+    for (const res of telemetry?.rxResults || []) {
+      const rx = res.rx;
+      const status = rx.pauseTimer > 0 ? 'Stopped' : rx.waitingCrosswalk ? 'Waiting' :
+        rx.onCrosswalk ? 'Crossing' : rx.turnNoticeTimer > 0 ? 'Turned' : '';
+      const power = res.totalDbm.toFixed(0)+' dBm';
+      add(rx, status ? status+'  '+power : power, rx.color, (rx.z || 1.6)+.5);
+    }
+    labels.sort((a,b) => Number(b.selected) - Number(a.selected));
+    const labelFont = '600 ' + (small ? 10 : 11.5) + 'px Arial, sans-serif';
+    const valueFont = (small ? 10 : 11) + 'px Arial, sans-serif';
+    const h = small ? 22 : 25;
+    for (const { entity, p, color, value, selected } of labels) {
+      const name = entity.label.replace(' (gNB)', '');
+      ctx.font = labelFont;
+      const nameWidth = ctx.measureText(name).width;
+      ctx.font = valueFont;
+      const w = Math.ceil(35 + nameWidth + ctx.measureText(value).width);
+      const x = Math.round(Math.max(6, Math.min(this.cssW-w-6, p.x-w/2)));
+      const free = y => y >= minY && y+h <= maxY &&
+        !(params.showHeatmap && x < 183 && y+h > this.cssH-163 && !(povDrone || povCar)) &&
+        !(x+w > this.cssW-64 && y+h > this.cssH-210 && !(povDrone || povCar)) &&
+        !this.labelHits.some(r => x < r.x+r.w+4 && x+w+4 > r.x && y < r.y+h+4 && y+h+4 > r.y);
+      let y;
+      for (let n=0; n<5; n++) {
+        const above = Math.round(p.y-h-14-n*(h+6));
+        const below = Math.round(p.y+14+n*(h+6));
+        if (free(above)) { y=above; break; }
+        if (free(below)) { y=below; break; }
       }
-      drawTag(to3D(rx.x, rx.y, (rx.z || 1.6) + 2.2), tagText, tagAccent, uiState.selectedId === rx.id);
+      if (y === undefined) continue;
+      this.labelHits.push({x,y,w,h,entity});
+      ctx.beginPath();
+      ctx.moveTo(p.x,p.y);
+      ctx.lineTo(x+w/2,y+h/2);
+      ctx.strokeStyle = '#12202ca6';
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(p.x,p.y,3,0,Math.PI*2);
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.strokeStyle = '#182431';
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.roundRect(x,y,w,h,6);
+      ctx.fillStyle = '#0b1521f2';
+      ctx.fill();
+      ctx.strokeStyle = selected ? color : '#ffffff66';
+      ctx.lineWidth = selected ? 1.8 : 1;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(x+10,y+h/2,3.3,0,Math.PI*2);
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.textAlign='left';
+      ctx.textBaseline='middle';
+      ctx.font=labelFont;
+      ctx.fillStyle='#ffffff';
+      ctx.fillText(name,x+19,y+h/2+.5);
+      ctx.font=valueFont;
+      ctx.fillStyle='#c9d6e5';
+      ctx.fillText(value,x+26+nameWidth,y+h/2+.5);
     }
 
     // Aerospace FPV Cockpit HUD when riding inside Drone POV!
@@ -1920,7 +2250,7 @@ export class SimRenderer3D {
     // Subtle corner FPV viewfinder brackets
     ctx.strokeStyle = uav.halted ? 'rgba(248, 113, 113, 0.72)' : 'rgba(56, 189, 248, 0.42)';
     ctx.lineWidth = 1.6;
-    const m = 24, b = 18;
+    const m = 16, b = 18;
     const corners = [
       [m, m, 1, 1], [W - m, m, -1, 1], [m, H - m, 1, -1], [W - m, H - m, -1, -1]
     ];
@@ -1961,20 +2291,20 @@ export class SimRenderer3D {
     const wp = WEATHER_PRESETS[weather.preset] || WEATHER_PRESETS.clear;
     const topText = `✈ ${uav.label.toUpperCase()} FPV  |  HDG ${String(hdgDeg).padStart(3, '0')}°  |  ALT ${uav.z.toFixed(1)}m  |  SPD ${spd.toFixed(1)} m/s  |  ${wp.icon} ${wp.label.toUpperCase()}  WIND ${weather.windSpeed.toFixed(0)} m/s`;
     ctx.font = '700 10.5px "SF Mono", Menlo, monospace';
-    const tw = ctx.measureText(topText).width + 20;
+    const tw = Math.min(W-24,ctx.measureText(topText).width + 20);
     ctx.fillStyle = 'rgba(7, 11, 20, 0.80)';
     ctx.strokeStyle = uav.halted ? 'rgba(248, 113, 113, 0.75)' : 'rgba(167, 139, 250, 0.55)';
     ctx.lineWidth = 1.1;
     ctx.beginPath();
-    ctx.roundRect(cx - tw * 0.5, 52, tw, 22, 6);
+    ctx.roundRect(cx - tw * 0.5, 67, tw, 22, 6);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = '#e0f2fe';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(topText, cx, 63.5);
+    ctx.fillText(topText, cx, 78.5, tw-12);
 
-    let nextBannerY = 80;
+    let nextBannerY = 95;
     // Obstacle Collision Halt Alert Banner!
     if (uav.halted) {
       const obs = (uav.haltedObstacle || 'OBSTACLE').toUpperCase();
@@ -1988,7 +2318,7 @@ export class SimRenderer3D {
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = '#fef2f2';
-      ctx.fillText(haltMsg, cx, nextBannerY + 11.5);
+      ctx.fillText(haltMsg, cx, nextBannerY + 11.5, W-20);
       nextBannerY += 27;
     }
 
@@ -2004,7 +2334,7 @@ export class SimRenderer3D {
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = '#fecaca';
-      ctx.fillText(warn, cx, nextBannerY + 10.5);
+      ctx.fillText(warn, cx, nextBannerY + 10.5, W-20);
     }
 
     ctx.restore();
@@ -2070,14 +2400,14 @@ export class SimRenderer3D {
     ctx.strokeStyle = car.braking ? 'rgba(248, 113, 113, 0.72)' : 'rgba(52, 211, 153, 0.60)';
     ctx.lineWidth = 1.2;
     ctx.beginPath();
-    ctx.roundRect(cx - tw * 0.5, 52, tw, 22, 6);
+    ctx.roundRect(cx - tw * 0.5, 67, tw, 22, 6);
     ctx.fill();
     ctx.stroke();
 
     ctx.fillStyle = '#ecfdf5';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(topText, cx, 63.5, tw - 12);
+    ctx.fillText(topText, cx, 78.5, tw - 12);
 
     ctx.restore();
   }

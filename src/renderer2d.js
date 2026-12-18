@@ -49,14 +49,14 @@ export class SimRenderer2D {
     this.canvas.width = Math.max(1, Math.floor(rect.width * this.dpr));
     this.canvas.height = Math.max(1, Math.floor(rect.height * this.dpr));
 
-    const pad = 16;
+    const pad = 14;
     const availW = Math.max(100, rect.width - pad * 2);
-    const availH = Math.max(100, rect.height - pad * 2);
+    const availH = Math.max(100, rect.height - 158);
     const scale = Math.min(availW / WORLD_W, availH / WORLD_H);
     const drawW = WORLD_W * scale;
     const drawH = WORLD_H * scale;
     const offsetX = (rect.width - drawW) / 2;
-    const offsetY = (rect.height - drawH) / 2;
+    const offsetY = (rect.height - drawH) / 2 + 5;
 
     this.view = { x: offsetX, y: offsetY, w: drawW, h: drawH, scale, cssW: rect.width, cssH: rect.height };
   }
@@ -113,7 +113,7 @@ export class SimRenderer2D {
 
     // 3. RF Coverage Heatmap (translucent so roads & parks shine through!)
     if (params.showHeatmap && heatmap) {
-      this._drawHeatmap(ctx, heatmap, vx, vy, vw, vh);
+      this._drawHeatmap(ctx, heatmap, vx, vy, vw, vh, params.heatOpacity);
     }
 
     // 4. TX & RIS Polar Radiation Lobes
@@ -137,6 +137,8 @@ export class SimRenderer2D {
     this._drawTrafficLights(ctx, world.trafficNet, scale);
 
     // 8. Draft building & Draft road previews
+    this.showLabels = true;
+    this.placedLabels = null;
     if (uiState.draftBuilding) {
       const b = uiState.draftBuilding;
       const p = this.worldToScreen(b.x, b.y);
@@ -184,6 +186,8 @@ export class SimRenderer2D {
     this._drawScaleBar(ctx, vx, vy, scale);
 
     // 9. Entities (Receivers, Base Stations, RIS panels, Flying Drones/UAVs)
+    this.showLabels = params.showLabels;
+    this.placedLabels = [];
     const rxMap = new Map((telemetry ? telemetry.rxResults : []).map((r) => [r.rx.id, r]));
     for (const rx of world.receivers) {
       this._drawReceiver(ctx, rx, rxMap.get(rx.id), uiState.selectedId === rx.id, scale);
@@ -414,7 +418,7 @@ export class SimRenderer2D {
     ctx.restore();
   }
 
-  _drawHeatmap(ctx, heatmap, vx, vy, vw, vh) {
+  _drawHeatmap(ctx, heatmap, vx, vy, vw, vh, opacity) {
     const { grid, cols, rows } = heatmap;
     if (this.offCanvas.width !== cols || this.offCanvas.height !== rows) {
       this.offCanvas.width = cols;
@@ -434,7 +438,7 @@ export class SimRenderer2D {
       data[off]     = COLORMAP_LUT[idx];
       data[off + 1] = COLORMAP_LUT[idx + 1];
       data[off + 2] = COLORMAP_LUT[idx + 2];
-      data[off + 3] = COLORMAP_LUT[idx + 3];
+      data[off + 3] = 255 * opacity;
     }
     this.offCtx.putImageData(imgData, 0, 0);
     ctx.save();
@@ -609,7 +613,7 @@ export class SimRenderer2D {
         ctx.font = '600 9.5px -apple-system, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(b.label || mat.name, p.x + bw / 2, p.y + bh / 2 - 4);
+        ctx.fillText(b.label || mat.name, p.x + bw / 2, p.y + bh / 2 - 4, bw - 6);
         ctx.fillStyle = 'rgba(148, 163, 184, 0.55)';
         ctx.font = '500 8.5px "SF Mono", Menlo, monospace';
         ctx.fillText(`${b.height}m`, p.x + bw / 2, p.y + bh / 2 + 7);
@@ -981,7 +985,7 @@ export class SimRenderer2D {
   _drawScaleBar(ctx, vx, vy, scale) {
     const px = 20 * scale;
     const bx = vx + 14;
-    const by = vy + 16;
+    const by = vy - 16;
     ctx.save();
     ctx.strokeStyle = 'rgba(226, 232, 240, 0.65)';
     ctx.lineWidth = 2;
@@ -992,7 +996,7 @@ export class SimRenderer2D {
     ctx.stroke();
     ctx.fillStyle = 'rgba(226, 232, 240, 0.8)';
     ctx.font = '600 10px "SF Mono", Menlo, monospace';
-    ctx.fillText('20 m', bx + px / 2 - 12, by + 13);
+    ctx.fillText('20 m', bx + px + 6, by + 3);
     ctx.restore();
   }
 
@@ -1041,10 +1045,20 @@ export class SimRenderer2D {
   }
 
   _drawPillLabel(ctx, cx, cy, text, accent) {
+    if (!this.showLabels) return;
     ctx.save();
     ctx.font = '700 10px "SF Mono", Menlo, monospace';
     const w = ctx.measureText(text).width + 12;
     const h = 17;
+    cx = Math.max(w/2+3, Math.min(this.view.cssW-w/2-3, cx));
+    if (this.placedLabels) {
+      const overlaps = y => this.placedLabels.some(tag =>
+        Math.abs(y-tag.y)<h+2 && Math.abs(cx-tag.x)<(w+tag.w)/2+2);
+      const slot = [0,-20,20,-40,40].map(off => cy+off)
+        .find(y => y>62 && y<this.view.cssH-15 && !overlaps(y));
+      if (slot !== undefined) cy = slot;
+      this.placedLabels.push({x:cx,y:cy,w});
+    }
     ctx.fillStyle = 'rgba(7, 11, 20, 0.88)';
     ctx.strokeStyle = accent;
     ctx.lineWidth = 1;

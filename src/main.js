@@ -1,3 +1,4 @@
+import { icon, initStudio, prepareInputs, updateFill, showPanel, mobileView } from './studio.js?v=8';
 import {
   WORLD_W,
   WORLD_H,
@@ -21,9 +22,9 @@ import {
   computeHeatmapGrid,
   evaluatePointDbm
 } from './physics.js?v=7';
-import { SimRenderer2D } from './renderer2d.js?v=7';
-import { SimRenderer3D } from './renderer3d.js?v=7';
-import { drawPhaseStrip, drawFadingChart, drawThroughputBars, drawValueMetricChart } from './charts.js?v=7';
+import { SimRenderer2D } from './renderer2d.js?v=8';
+import { SimRenderer3D } from './renderer3d.js?v=8';
+import { drawPhaseStrip, drawFadingChart, drawThroughputBars, drawValueMetricChart } from './charts.js?v=8';
 import {
   buildTrafficNetwork,
   updateTrafficLights,
@@ -58,11 +59,7 @@ const btnView2D = document.getElementById('btnView2D');
 const btnView3D = document.getElementById('btnView3D');
 
 const scenarioSelect = document.getElementById('scenarioSelect');
-const btnBlankMap = document.getElementById('btnBlankMap');
 const btnRandomCity = document.getElementById('btnRandomCity');
-const btnAddRoad = document.getElementById('btnAddRoad');
-const btnAddBuilding = document.getElementById('btnAddBuilding');
-const btnEraseMap = document.getElementById('btnEraseMap');
 const btnCycleLights = document.getElementById('btnCycleLights');
 const btnTraffic = document.getElementById('btnTraffic');
 const trafficIcon = document.getElementById('trafficIcon');
@@ -80,7 +77,6 @@ const bldgHeightVal = document.getElementById('bldgHeightVal');
 const treeKindSelect = document.getElementById('treeKindSelect');
 const btnStartBlankInside = document.getElementById('btnStartBlankInside');
 const btnClearMapAll = document.getElementById('btnClearMapAll');
-const builderStatsLine = document.getElementById('builderStatsLine');
 
 const weatherGrid = document.getElementById('weatherGrid');
 const weatherBadge = document.getElementById('weatherBadge');
@@ -158,9 +154,6 @@ const recordToast = document.getElementById('recordToast');
 const canvasStageEl = document.getElementById('canvasStage');
 const appShellEl = document.querySelector('.app-shell');
 const btnFullscreen = document.getElementById('btnFullscreen');
-const fullscreenIcon = document.getElementById('fullscreenIcon');
-const fullscreenBtnLabel = document.getElementById('fullscreenBtnLabel');
-const btnCamFullscreen = document.getElementById('btnCamFullscreen');
 const btnStageFullscreen = document.getElementById('btnStageFullscreen');
 
 const valueChartPopup = document.getElementById('valueChartPopup');
@@ -198,6 +191,7 @@ const params = {
   dynamicFading: true,
   foliageLoss: true,
   showHeatmap: true,
+  showLabels: true,
   showRays: true,
   showBeamPattern: true,
   trafficEnabled: true,
@@ -293,9 +287,9 @@ function updateCountsUI() {
   if (cntInt) cntInt.textContent = numInts;
   cntTree.textContent = world.trees.length;
   activeSummary.textContent = `${world.transmitters.length} Tx • ${world.rises.length} RIS • ${world.uavs.length} UAV`;
-  if (builderStatsLine) {
-    builderStatsLine.textContent = `${numRoads} Road${numRoads === 1 ? '' : 's'} • ${numInts} 🚦 Intersection${numInts === 1 ? '' : 's'} • ${world.buildings.length} Bldg${world.buildings.length === 1 ? '' : 's'} • ${world.trees.length} Tree${world.trees.length === 1 ? '' : 's'}`;
-  }
+  document.getElementById('cntBuildings').textContent = world.buildings.length;
+  document.getElementById('rxCount').textContent = world.receivers.length;
+  updateSplitControlVisibility();
 }
 
 function rebuildCityInfrastructure() {
@@ -526,10 +520,7 @@ function setToolMode(mode) {
   uiState.draftRoad = null;
   uiState.hoveredRoadId = null;
 
-  if (btnAddRoad) btnAddRoad.classList.toggle('active-tool', uiState.toolMode === 'addRoad');
-  btnAddBuilding.classList.toggle('active-tool', uiState.toolMode === 'addBuilding');
-  if (btnEraseMap) btnEraseMap.classList.toggle('active-tool', uiState.toolMode === 'erase');
-  document.querySelectorAll('[data-add="tree"]').forEach((b) => b.classList.toggle('active-tool', uiState.toolMode === 'addTree'));
+  if (uiState.toolMode) mobileView('city');
   document.querySelectorAll('.builder-tool-btn').forEach((b) => b.classList.toggle('active', b.dataset.tool === uiState.toolMode));
 
   if (builderRoadOpts) builderRoadOpts.style.display = uiState.toolMode === 'addRoad' ? 'flex' : 'none';
@@ -552,6 +543,7 @@ function setToolMode(mode) {
 
   // If entering a map-builder tool while in first-person cockpit POV, pull back to an overview camera so the map is easy to edit!
   if (uiState.toolMode && uiState.viewMode === '3d' && (renderer3D.camera.mode === 'drone_pov' || renderer3D.camera.mode === 'car_pov')) {
+    btnAutoOrbit.classList.remove('active');
     renderer3D.setCameraPreset('iso', world);
     camToolbar3D.querySelectorAll('[data-preset]').forEach((b) => b.classList.toggle('active', b.dataset.preset === 'iso'));
   }
@@ -572,53 +564,19 @@ function setToolMode(mode) {
 }
 
 function updateHintAndBanner() {
-  if (uiState.toolMode === 'addRoad') {
-    interactionHint.textContent = 'Drag on 3D or 2D map to lay a road • Crossing roads auto-installs 🚦 Traffic Lights & Crosswalks!';
-  } else if (uiState.toolMode === 'addBuilding') {
-    interactionHint.textContent = 'Drag on 3D or 2D map to construct a building • Right-drag/Shift-drag in 3D to orbit camera';
-  } else if (uiState.toolMode === 'addTree') {
-    interactionHint.textContent = 'Click anywhere on the 3D or 2D map to plant trees • Click "🌳 Tree" again to exit';
-  } else if (uiState.toolMode === 'erase') {
-    interactionHint.textContent = 'Click any Road, Building, or Tree on the 3D or 2D map to delete it';
-  } else if (uiState.toolMode === 'setWaypoint') {
-    interactionHint.textContent = 'Click any street, park, or location to send the selected entity there';
-  } else if (uiState.viewMode === '3d') {
-    if (renderer3D.camera.mode === 'drone_pov' || renderer3D.camera.mode === 'car_pov') {
-      interactionHint.textContent = 'Drag to look around • Scroll to zoom lens • WASD / Arrows to pilot or drive • Click Hero/Street to exit POV';
-    } else {
-      interactionHint.textContent = 'Orbit: Left-drag • Pan: Shift/Right-drag • Drag nodes in 3D • Use Custom Map Builder to add roads/buildings';
-    }
-  } else {
-    interactionHint.textContent = 'Drag any node or building • Use Map Builder for Roads/Buildings/Trees • Right-click to delete';
-  }
-
-  const sel = getSelectedEntity();
-  if (!sel) {
-    controlBanner.style.display = 'none';
-    return;
-  }
-  controlBanner.style.display = 'block';
-  if (sel.kind === 'rx') {
-    if (sel.rxType === 'car' && uiState.viewMode === '3d' && renderer3D.camera.mode === 'car_pov') {
-      controlBanner.innerHTML = `🚗 <strong>${sel.label} Driver POV</strong> • Drag to look around • <kbd>W</kbd>/<kbd>S</kbd> drive/reverse • <kbd>A</kbd>/<kbd>D</kbd> steer • Scroll to zoom`;
-    } else if (sel.rxType === 'person') {
-      controlBanner.innerHTML = `🚶 <strong>${sel.label}</strong> (Sidewalk &amp; Crosswalk Only) • <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / Arrows to walk • <kbd>Alt</kbd>+Click map to route via crosswalk`;
-    } else {
-      controlBanner.innerHTML = `🚗 <strong>${sel.label}</strong> • <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / Arrows to drive • <kbd>Alt</kbd>+Click map for destination`;
-    }
-  } else if (sel.kind === 'uav') {
-    if (sel.halted) {
-      controlBanner.innerHTML = `🛑 <strong>${sel.label} HALTED</strong> (Hit ${sel.haltedObstacle || 'Obstacle'}) • Steer away with <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or press <kbd>E</kbd> to climb clear`;
-    } else if (renderer3D.camera.mode === 'drone_pov') {
-      controlBanner.innerHTML = `✈ <strong>${sel.label} FPV</strong> • Drag to look around • <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> fly • <kbd>Q</kbd>/<kbd>E</kbd> altitude • Scroll to zoom lens`;
-    } else {
-      controlBanner.innerHTML = `✈ <strong>${sel.label}</strong> (${sel.role === 'bs' ? 'Aerial BS' : 'Aerial RIS'}) • <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> to fly • <kbd>Q</kbd>/<kbd>E</kbd> altitude`;
-    }
-  } else if (sel.kind === 'ris') {
-    controlBanner.innerHTML = `📡 <strong>${sel.label}</strong> • Drag on map to move • Use Orientation slider to steer panel`;
-  } else {
-    controlBanner.innerHTML = `🗼 <strong>${sel.label}</strong> • Drag on map to reposition Base Station`;
-  }
+  const hint = {
+    addRoad: 'Drag to draw a road',
+    addBuilding: 'Drag to set the building footprint',
+    addTree: 'Click the map to plant a tree',
+    erase: 'Click a feature to remove it',
+    setWaypoint: 'Click a destination'
+  };
+  document.getElementById('toolHint').hidden = !uiState.toolMode;
+  interactionHint.textContent = hint[uiState.toolMode] || '';
+  const selected = getSelectedEntity();
+  controlBanner.textContent = selected ? selected.label + (selected.halted ? ' • Halted' : '') : 'Scene';
+  controlBanner.classList.toggle('halted', Boolean(selected?.halted));
+  canvasStageEl.classList.toggle('pov', uiState.viewMode === '3d' && renderer3D.camera.mode !== 'orbit');
 }
 
 // --- Entity Chips & Dynamic Inspector UI ---
@@ -629,16 +587,16 @@ function rebuildEntityChipsAndInspector() {
   // Rebuild chips
   entityChipsEl.innerHTML = '';
   const items = [
-    ...world.receivers.map((e) => ({ e, icon: e.rxType === 'car' ? '🚗' : '🚶', col: e.color })),
-    ...world.uavs.map((e) => ({ e, icon: '✈', col: e.role === 'bs' ? '#fb923c' : '#a78bfa' })),
-    ...world.rises.map((e) => ({ e, icon: '📡', col: '#38bdf8' })),
-    ...world.transmitters.map((e) => ({ e, icon: '🗼', col: '#f59e0b' }))
+    ...world.receivers.map((e) => ({ e, icon: e.rxType, col: e.color })),
+    ...world.uavs.map((e) => ({ e, icon: 'drone', col: e.role === 'bs' ? '#fb923c' : '#a78bfa' })),
+    ...world.rises.map((e) => ({ e, icon: 'array', col: '#38bdf8' })),
+    ...world.transmitters.map((e) => ({ e, icon: 'antenna', col: '#f59e0b' }))
   ];
 
   for (const it of items) {
     const btn = document.createElement('button');
     btn.className = 'entity-chip' + (it.e.id === uiState.selectedId ? ' selected' : '');
-    btn.innerHTML = `<span style="color:${it.col}">${it.icon}</span> ${it.e.label}`;
+    btn.innerHTML = `<span style="color:${it.col}">${icon(it.icon)}</span> ${it.e.label}`;
     btn.addEventListener('click', () => {
       uiState.selectedId = it.e.id;
       if (renderer3D.camera.mode === 'car_pov' && it.e.kind === 'rx' && it.e.rxType === 'car') {
@@ -662,10 +620,10 @@ function rebuildEntityChipsAndInspector() {
     entityInspectorEl.innerHTML = `
       <div class="dpad-wrap">
         <div class="dpad">
-          <button class="dpad-btn dpad-up" data-dir="up">▲</button>
-          <button class="dpad-btn dpad-left" data-dir="left">◀</button>
-          <button class="dpad-btn dpad-down" data-dir="down">▼</button>
-          <button class="dpad-btn dpad-right" data-dir="right">▶</button>
+          <button class="dpad-btn dpad-up" data-dir="up">${icon('right')}</button>
+          <button class="dpad-btn dpad-left" data-dir="left">${icon('right')}</button>
+          <button class="dpad-btn dpad-down" data-dir="down">${icon('right')}</button>
+          <button class="dpad-btn dpad-right" data-dir="right">${icon('right')}</button>
         </div>
         <div class="dpad-info">
           <label class="checkbox-row compact">
@@ -673,7 +631,7 @@ function rebuildEntityChipsAndInspector() {
             <span>Auto-${sel.rxType === 'car' ? 'Drive' : 'Walk'} Route</span>
           </label>
           <div style="display:flex;gap:4px;">
-            <button class="btn" id="inspWaypoint" style="padding:3px 7px;font-size:10px;">📍 Set Target</button>
+            <button class="btn" id="inspWaypoint" style="padding:3px 7px;font-size:10px;">Set target</button>
             ${world.receivers.length > 1 ? '<button class="btn-danger-sm" id="inspDelete">Delete</button>' : ''}
           </div>
         </div>
@@ -686,8 +644,8 @@ function rebuildEntityChipsAndInspector() {
         <input type="range" id="inspSpeed" min="0" max="${sel.rxType === 'car' ? 22 : 6}" step="0.5" value="${sel.speed}" />
       </div>
       ${sel.rxType === 'car' ? `
-        <button class="btn btn-accent" id="inspCarPov" style="justify-content:center;">
-          🚗 View from ${sel.label} POV (Driver Cam)
+        <button ${renderer3D.gl ? '' : 'hidden'} class="btn btn-accent" id="inspCarPov" style="justify-content:center;">
+          ${icon('car')} Driver view
         </button>
       ` : ''}
     `;
@@ -695,11 +653,13 @@ function rebuildEntityChipsAndInspector() {
     // Wire D-pad hold buttons
     entityInspectorEl.querySelectorAll('.dpad-btn').forEach((b) => {
       const dir = b.dataset.dir;
-      const start = (ev) => { ev.preventDefault(); dpadHeld[dir] = true; sel.autoMove = false; sel.waypoint = null; };
+      b.setAttribute('aria-label', 'Move ' + dir);
+      const start = (ev) => { ev.preventDefault(); dpadHeld[dir] = true; sel.autoMove = false; document.getElementById('inspAutoMove').checked = false; sel.waypoint = null; };
       const stop = () => { dpadHeld[dir] = false; };
       b.addEventListener('pointerdown', start);
       b.addEventListener('pointerup', stop);
       b.addEventListener('pointerleave', stop);
+      b.addEventListener('pointercancel', stop);
     });
 
     document.getElementById('inspAutoMove').addEventListener('change', (e) => {
@@ -730,7 +690,7 @@ function rebuildEntityChipsAndInspector() {
     selectedBadgeEl.textContent = sel.role === 'bs' ? 'BS-UAV' : 'RIS-UAV';
     entityInspectorEl.innerHTML = `
       <div class="inspector-row">
-        <select id="inspUavRole" class="full-select" style="flex:1;">
+        <select aria-label="Drone role" id="inspUavRole" class="full-select" style="flex:1;">
           <option value="ris" ${sel.role === 'ris' ? 'selected' : ''}>Aerial RIS-UAV (Relay Surface)</option>
           <option value="bs" ${sel.role === 'bs' ? 'selected' : ''}>Aerial BS-UAV (Flying gNB Tx)</option>
         </select>
@@ -759,8 +719,8 @@ function rebuildEntityChipsAndInspector() {
           <option value="manual" ${sel.flightMode === 'manual' ? 'selected' : ''}>Manual (WASD / Q-E)</option>
         </select>
       </div>
-      <button class="btn btn-accent" id="inspDronePov" style="justify-content:center;">
-        ✈ View from ${sel.label} POV (FPV Camera)
+      <button ${renderer3D.gl ? '' : 'hidden'} class="btn btn-accent" id="inspDronePov" style="justify-content:center;">
+        ${icon('drone')} Drone view
       </button>
     `;
     document.getElementById('inspUavRole').addEventListener('change', (e) => {
@@ -783,7 +743,7 @@ function rebuildEntityChipsAndInspector() {
       }
       const altSl = document.getElementById('inspAlt');
       const altLb = document.getElementById('inspAltVal');
-      if (altSl) altSl.value = Math.round(sel.z);
+      if (altSl) { altSl.value = Math.round(sel.z); updateFill(altSl); }
       if (altLb) altLb.textContent = `${sel.z.toFixed(0)} m`;
       syncUavHaltBox(sel);
       updateHintAndBanner();
@@ -913,7 +873,7 @@ function rebuildEntityChipsAndInspector() {
       const d = Number(e.target.value);
       sel.angle = (d * Math.PI) / 180;
       document.getElementById('inspTxAngVal').textContent = `${d}°`;
-      if (txSectorSlider) { txSectorSlider.value = d; txSectorVal.textContent = `${d}°`; }
+      if (txSectorSlider) { txSectorSlider.value = d; updateFill(txSectorSlider); txSectorVal.textContent = `${d}°`; }
       heatmapDirty = true;
     });
     document.getElementById('inspTxOff').addEventListener('input', (e) => {
@@ -933,6 +893,7 @@ function rebuildEntityChipsAndInspector() {
   }
 
   syncActiveChartHighlights();
+  prepareInputs(entityInspectorEl);
   updateHintAndBanner();
 }
 
@@ -966,11 +927,10 @@ function rebuildRxCards() {
   for (const rx of world.receivers) {
     const card = document.createElement('section');
     card.className = 'card rx-card' + (rx.id === uiState.selectedId ? ' selected-rx' : '');
-    card.style.borderLeft = `3px solid ${rx.color}`;
-    const icon = rx.rxType === 'car' ? '🚗' : '🚶';
+    card.style.setProperty('--rx', rx.color);
     card.innerHTML = `
       <div class="card-header">
-        <h2><span class="dot" style="background:${rx.color};box-shadow:0 0 6px ${rx.color}"></span> ${icon} ${rx.label}</h2>
+        <button class="rx-name" title="Select ${rx.label}">${icon(rx.rxType)} ${rx.label}</button>
         <span class="status-pill" data-field="status">RIS-ASSISTED</span>
       </div>
       <div class="metrics-grid">
@@ -992,9 +952,9 @@ function rebuildRxCards() {
         </div>
       </div>
       <div class="channel-breakdown">
-        <span class="val-with-chart">Direct: <strong class="mono" data-field="direct">--</strong></span>
-        <span class="val-with-chart">RIS: <strong class="mono" data-field="ris">--</strong></span>
-        <span class="val-with-chart">Paths: <strong class="mono" data-field="paths">--</strong></span>
+        <span class="val-with-chart">Direct <strong class="mono" data-field="direct">--</strong></span>
+        <span class="val-with-chart">RIS <strong class="mono" data-field="ris">--</strong></span>
+        <span class="val-with-chart">Paths <strong class="mono" data-field="paths">--</strong></span>
       </div>
     `;
     card.addEventListener('click', () => {
@@ -1079,6 +1039,7 @@ function deployNewEntity(type) {
   }
 
   if (newEnt) {
+    if (uiState.toolMode) setToolMode(null);
     uiState.selectedId = newEnt.id;
     updateCountsUI();
     rebuildEntityChipsAndInspector();
@@ -1090,6 +1051,12 @@ function deployNewEntity(type) {
 // --- Load Scenario ---
 function loadWorld(newWorld) {
   world = newWorld;
+  if (renderer3D.camera.mode !== 'orbit') {
+    renderer3D.setCameraPreset('hero', world);
+    camToolbar3D.querySelectorAll('[data-preset]').forEach(button => button.classList.toggle('active',button.dataset.preset === 'hero'));
+  }
+  valueChartState.frozenPoints = null;
+  if (valueChartState.paused) vcpPauseBtn.click();
   world.mapRevision = (world.mapRevision || 0) + 1;
   buildTrafficNetwork(world);
   uiState.selectedId = world.receivers[0] ? world.receivers[0].id : null;
@@ -1106,8 +1073,10 @@ function loadWorld(newWorld) {
   }
 
   if (world.isBlankMap) {
+    showPanel('build');
     if (uiState.toolMode !== 'addRoad') setToolMode('addRoad');
     if (uiState.viewMode === '3d') {
+      btnAutoOrbit.classList.remove('active');
       renderer3D.setCameraPreset('iso', world);
       camToolbar3D.querySelectorAll('[data-preset]').forEach((b) => b.classList.toggle('active', b.dataset.preset === 'iso'));
     }
@@ -1129,9 +1098,14 @@ function loadWorld(newWorld) {
 
 // --- View & Mode Controls ---
 function setViewMode(mode) {
+  if (mode === '3d' && !renderer3D.gl) mode = '2d';
   uiState.viewMode = mode;
+  canvasStageEl.classList.toggle('map-view', mode === '2d');
   const is3D = mode === '3d';
   btnView3D.classList.toggle('active', is3D);
+  btnView3D.setAttribute('aria-pressed', is3D);
+  btnView2D.setAttribute('aria-pressed', !is3D);
+  uiState.hoverWorld = null;
   btnView2D.classList.toggle('active', !is3D);
 
   simCanvas.style.display = is3D ? 'none' : 'block';
@@ -1145,18 +1119,30 @@ function setViewMode(mode) {
 }
 
 function updateSplitControlVisibility() {
-  const showSplit = params.risMode === 'dual' || params.risMode === 'subarray';
-  splitControlGroup.style.display = showSplit ? 'flex' : 'none';
-  chkMaxMinFair.parentElement.style.display = params.risMode === 'dual' ? 'flex' : 'none';
-  splitSlider.disabled = params.risMode === 'dual' && params.autoMaxMinFair;
-  splitSlider.style.opacity = splitSlider.disabled ? '0.45' : '1';
+  const dual = params.risMode === 'dual';
+  const n = world.receivers.length;
+  const pair = n === 2;
+  splitControlGroup.style.display = n > 1 && (dual || params.risMode === 'subarray') ? 'flex' : 'none';
+  chkMaxMinFair.parentElement.style.display = dual ? 'flex' : 'none';
+  chkMaxMinFair.nextElementSibling.textContent = pair ? 'Auto-balance SNR (max-min)' : 'Balance weaker channels';
+  splitSlider.hidden = !pair;
+  splitControlGroup.querySelector('.slider-label').hidden = !pair;
+  splitSlider.disabled = dual && params.autoMaxMinFair;
+  if (!splitSlider.disabled) {
+    const pct = Math.round(params.splitRatio * 100);
+    splitSlider.value = pct;
+    updateFill(splitSlider);
+    splitVal.textContent = `${pct}% / ${100-pct}%`;
+  }
+  const note = document.getElementById('weighting');
+  note.hidden = pair;
+  note.textContent = !dual ? `Array divided across ${n} receivers` :
+    params.autoMaxMinFair ? `Inverse channel weighting · ${n} receivers` : `Equal weighting · ${n} receivers`;
 }
 
 function setTxMode(mode) {
   params.txMode = mode;
-  if (txModeGrid) {
-    txModeGrid.querySelectorAll('.tx-mode-btn').forEach((b) => b.classList.toggle('active', b.dataset.txmode === mode));
-  }
+  txModeGrid.value = mode;
   if (txStatusBadge) {
     const badgeLabels = {
       omni: 'OMNI 360°',
@@ -1177,7 +1163,7 @@ function setTxMode(mode) {
 
 function setRisMode(mode) {
   params.risMode = mode;
-  risModeGrid.querySelectorAll('.mode-btn').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
+  risModeGrid.value = mode;
   risStatusBadge.textContent = mode === 'off' ? 'OFF' : 'ACTIVE';
   risStatusBadge.classList.toggle('off', mode === 'off');
   updateSplitControlVisibility();
@@ -1195,7 +1181,6 @@ function activateBlankMap() {
   loadWorld(getScenario('blank'));
 }
 
-if (btnBlankMap) btnBlankMap.addEventListener('click', activateBlankMap);
 if (btnStartBlankInside) btnStartBlankInside.addEventListener('click', activateBlankMap);
 
 if (btnClearMapAll) {
@@ -1212,11 +1197,9 @@ if (btnClearMapAll) {
 }
 
 btnRandomCity.addEventListener('click', () => {
+  scenarioSelect.value = 'random';
   loadWorld(generateRandomCity());
 });
-if (btnAddRoad) btnAddRoad.addEventListener('click', () => setToolMode('addRoad'));
-btnAddBuilding.addEventListener('click', () => setToolMode('addBuilding'));
-if (btnEraseMap) btnEraseMap.addEventListener('click', () => setToolMode('erase'));
 
 if (mapBuilderCard) {
   mapBuilderCard.querySelectorAll('.builder-tool-btn').forEach((btn) => {
@@ -1261,10 +1244,16 @@ btnCycleLights.addEventListener('click', () => {
 btnTraffic.addEventListener('click', () => {
   params.trafficEnabled = !params.trafficEnabled;
   btnTraffic.classList.toggle('running', params.trafficEnabled);
-  trafficIcon.textContent = params.trafficEnabled ? '⏸' : '▶';
+  trafficIcon.innerHTML = icon(params.trafficEnabled ? 'pause' : 'play');
+  document.getElementById('trafficLabel').textContent = params.trafficEnabled ? 'Pause traffic' : 'Resume traffic';
+  btnTraffic.title = (params.trafficEnabled ? 'Pause' : 'Resume') + ' traffic and drone movement';
+  btnTraffic.setAttribute('aria-label',btnTraffic.title);
 });
 
 function enterDronePov(uavId = null) {
+  if (!renderer3D.gl) return;
+  if (uiState.toolMode) setToolMode(null);
+  mobileView('city');
   if (uiState.viewMode !== '3d') setViewMode('3d');
   if (world.uavs.length === 0) {
     deployNewEntity('uav');
@@ -1285,6 +1274,9 @@ function enterDronePov(uavId = null) {
 }
 
 function enterCarPov(carId = null) {
+  if (!renderer3D.gl) return;
+  if (uiState.toolMode) setToolMode(null);
+  mobileView('city');
   if (uiState.viewMode !== '3d') setViewMode('3d');
   let cars = world.receivers.filter((r) => r.rxType === 'car');
   if (cars.length === 0) {
@@ -1315,13 +1307,14 @@ function compassLabel(deg) {
 function syncWeatherUI() {
   const w = params.weather;
   const wp = WEATHER_PRESETS[w.preset] || WEATHER_PRESETS.clear;
-  weatherBadge.textContent = `${wp.icon} ${wp.label.toUpperCase()}`;
+  weatherBadge.textContent = wp.label;
   windSpeedSlider.value = w.windSpeed;
   windSpeedVal.textContent = `${w.windSpeed.toFixed(1)} m/s`;
   windDirSlider.value = w.windAngleDeg;
   windDirVal.textContent = `${Math.round(w.windAngleDeg)}° (${compassLabel(w.windAngleDeg)})`;
   precipSlider.value = Math.round(w.precip * 100);
   precipVal.textContent = `${Math.round(w.precip * 100)}%`;
+  [windSpeedSlider, windDirSlider, precipSlider].forEach(updateFill);
   weatherGrid.querySelectorAll('.weather-btn').forEach((b) => {
     b.classList.toggle('active', b.dataset.weather === w.preset);
   });
@@ -1366,14 +1359,11 @@ camToolbar3D.addEventListener('click', (e) => {
     toggleSceneRecording();
     return;
   }
-  if (btn.id === 'btnCamFullscreen') {
-    toggleSceneFullscreen();
-    return;
-  }
   if (btn.id === 'btnAutoOrbit') {
     renderer3D.camera.mode = 'orbit';
     renderer3D.camera.autoOrbit = !renderer3D.camera.autoOrbit;
     btnAutoOrbit.classList.toggle('active', renderer3D.camera.autoOrbit);
+    camToolbar3D.querySelectorAll('[data-preset]').forEach(button => button.classList.remove('active'));
     updateHintAndBanner();
     return;
   }
@@ -1394,12 +1384,7 @@ camToolbar3D.addEventListener('click', (e) => {
   }
 });
 
-if (txModeGrid) {
-  txModeGrid.addEventListener('click', (e) => {
-    const btn = e.target.closest('.tx-mode-btn');
-    if (btn) setTxMode(btn.dataset.txmode);
-  });
-}
+txModeGrid.addEventListener('change', () => setTxMode(txModeGrid.value));
 
 if (txSectorSlider) {
   txSectorSlider.addEventListener('input', (e) => {
@@ -1411,7 +1396,7 @@ if (txSectorSlider) {
       sel.angle = rad;
       const sl = document.getElementById('inspTxAng');
       const lb = document.getElementById('inspTxAngVal');
-      if (sl) { sl.value = deg; lb.textContent = `${deg}°`; }
+      if (sl) { sl.value = deg; updateFill(sl); lb.textContent = `${deg}°`; }
     } else {
       for (const tx of world.transmitters) tx.angle = rad;
     }
@@ -1419,10 +1404,7 @@ if (txSectorSlider) {
   });
 }
 
-risModeGrid.addEventListener('click', (e) => {
-  const btn = e.target.closest('.mode-btn');
-  if (btn) setRisMode(btn.dataset.mode);
-});
+risModeGrid.addEventListener('change', () => setRisMode(risModeGrid.value));
 
 splitSlider.addEventListener('input', (e) => {
   const pct = Number(e.target.value);
@@ -1481,7 +1463,8 @@ chkBeamPattern.addEventListener('change', (e) => { params.showBeamPattern = e.ta
 
 // --- Keyboard Movement Controls (WASD / Arrows / Q-E altitude) ---
 window.addEventListener('keydown', (e) => {
-  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  if (document.getElementById('guide').open) return;
+  if (e.key !== 'Escape' && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
   if (e.key === 'Escape') {
     if (uiState.toolMode) {
       setToolMode(null);
@@ -1609,6 +1592,7 @@ function handleMapClickPlacement(wx, wy) {
 simCanvas.addEventListener('pointerdown', (e) => {
   if (e.button === 2) return;
   const pt = get2DPtr(e);
+  if (pt.x < 0 || pt.x > WORLD_W || pt.y < 0 || pt.y > WORLD_H) return;
 
   if (e.altKey) {
     const sel = getSelectedEntity();
@@ -1703,8 +1687,9 @@ simCanvas.addEventListener('pointermove', (e) => {
       if (deg < 0) deg += 360;
       const sl = document.getElementById('inspRisAngle');
       const lbl = document.getElementById('inspRisDeg');
-      if (sl && uiState.selectedId === t.entity.id) { sl.value = deg; lbl.textContent = `${deg}°`; }
+      if (sl && uiState.selectedId === t.entity.id) { sl.value = deg; updateFill(sl); lbl.textContent = `${deg}°`; }
     } else if (t.type === 'building') {
+      world.mapRevision++;
       t.building.x = Math.max(1, Math.min(WORLD_W - t.building.w - 1, pt.x - t.offX));
       t.building.y = Math.max(1, Math.min(WORLD_H - t.building.h - 1, pt.y - t.offY));
     } else if (t.type === 'newBuilding') {
@@ -1821,6 +1806,12 @@ simCanvas3D.addEventListener('pointerdown', (e) => {
       uiState.selectedId = hit.entity.id;
       rebuildEntityChipsAndInspector();
       rebuildRxCards();
+      if (hit.label) {
+        showPanel('scene');
+        mobileView('controls');
+        heatmapDirty = true;
+        return;
+      }
       uiState.drag3D = { mode: 'entity', entity: hit.entity, planeY: hit.z };
       simCanvas3D.classList.add('dragging');
       simCanvas3D.setPointerCapture(e.pointerId);
@@ -2145,7 +2136,7 @@ function stepMovement(dt) {
     if (cmd && cmd.dz !== 0) {
       const altSl = document.getElementById('inspAlt');
       const altLb = document.getElementById('inspAltVal');
-      if (altSl) { altSl.value = Math.round(uav.z); altLb.textContent = `${uav.z.toFixed(0)} m`; }
+      if (altSl) { altSl.value = Math.round(uav.z); updateFill(altSl); altLb.textContent = `${uav.z.toFixed(0)} m`; }
     }
   }
 
@@ -2160,6 +2151,7 @@ function updateTelemetryUI(tel) {
   if (params.risMode === 'dual' && params.autoMaxMinFair && world.receivers.length === 2) {
     const pct = Math.round(tel.effectiveSplit * 100);
     splitSlider.value = pct;
+    updateFill(splitSlider);
     splitVal.textContent = `${pct}% / ${100 - pct}%`;
   }
 
@@ -2168,14 +2160,19 @@ function updateTelemetryUI(tel) {
     weatherJitterVal.textContent = `-${tel.weatherInfo.maxUavJitterDb.toFixed(1)} dB`;
   }
 
+  const seconds = Math.floor(params.animTime);
+  const elapsed = document.getElementById('elapsed');
+  const clock = [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2, '0')).join(':');
+  if (clock !== elapsed.textContent) elapsed.textContent = clock;
   sumRateVal.innerHTML = `${tel.sumRateMbps.toFixed(1)} <small>Mbps</small>`;
-  sumRateBase.textContent = `Baseline: ${tel.baseSumRateMbps.toFixed(1)} Mbps`;
-  const ratio = tel.baseSumRateMbps > 0.5 ? tel.sumRateMbps / tel.baseSumRateMbps : tel.sumRateMbps > 1 ? 10 : 1;
-  sumGainBadge.textContent = `${ratio.toFixed(1)}× Rate`;
+  sumRateBase.textContent = `${tel.baseSumRateMbps.toFixed(1)} baseline`;
+  const ratio = tel.baseSumRateMbps > 0.5 ? tel.sumRateMbps / tel.baseSumRateMbps : null;
+  sumGainBadge.textContent = ratio == null ? 'Low baseline' : `${ratio.toFixed(1)}× rate`;
 
   const avgGain = tel.rxResults.length > 0
     ? tel.rxResults.reduce((s, r) => s + r.gainDb, 0) / tel.rxResults.length
     : 0;
+  avgGainVal.classList.toggle('negative', avgGain < 0);
   avgGainVal.innerHTML = `${avgGain >= 0 ? '+' : ''}${avgGain.toFixed(1)} <small>dB</small>`;
 
   for (const res of tel.rxResults) {
@@ -2206,9 +2203,12 @@ function updateTelemetryUI(tel) {
   if (uiState.hoverWorld) {
     const pr = evaluatePointDbm(uiState.hoverWorld.x, uiState.hoverWorld.y, world, params, tel);
     const gSign = pr.gainDb >= 0 ? '+' : '';
-    probeReadout.textContent =
-      `(${uiState.hoverWorld.x.toFixed(0)}m, ${uiState.hoverWorld.y.toFixed(0)}m)  ` +
-      `Total: ${pr.totalDbm.toFixed(1)} dBm  |  Direct: ${pr.directDbm.toFixed(1)} dBm  |  RIS Δ: ${gSign}${pr.gainDb.toFixed(1)} dB  [${pr.blocked ? 'NLOS' : 'LOS'}]`;
+    const info = `${pr.totalDbm.toFixed(1)} dBm   ·   ${gSign}${pr.gainDb.toFixed(1)} dB   ·   ${pr.blocked ? 'NLOS' : 'LOS'}`;
+    probeReadout.textContent = info;
+    probeReadout.title = `(${uiState.hoverWorld.x.toFixed(1)} m, ${uiState.hoverWorld.y.toFixed(1)} m) · Direct ${pr.directDbm.toFixed(1)} dBm · ${info}`;
+  } else if (probeReadout.title) {
+    probeReadout.textContent = uiState.viewMode === '3d' ? 'Drag to orbit · Shift + drag to pan' : 'Hover to inspect signal power';
+    probeReadout.title = '';
   }
 }
 
@@ -2246,7 +2246,7 @@ function tick(now) {
     }
   }
 
-  // Smart throttled RF heatmap updates (keeps 60fps even with multi-Tx & multi-RIS!)
+  // Throttle RF heatmap updates independently of the animation loop.
   const isDragging = Boolean(uiState.dragTarget || (uiState.drag3D && uiState.drag3D.mode === 'entity'));
   const intervalMs = isDragging ? 60 : params.trafficEnabled ? 110 : 200;
   if (params.showHeatmap && (heatmapDirty || (params.dynamicFading && now - lastHeatmapTime > intervalMs))) {
@@ -2259,7 +2259,7 @@ function tick(now) {
 
   // Record fading & full per-value metric history (~16.6 Hz)
   if (now - lastHistoryPush >= 60) {
-    const snap = {};
+    const snap = { time: params.animTime };
     for (const res of lastTelemetry.rxResults) {
       snap[res.rx.id] = { tot: res.totalDbm, base: res.directDbm };
     }
@@ -2288,10 +2288,12 @@ function tick(now) {
     : lastTelemetry.rises[0] || null;
   const phaseCfg = phaseRis ? lastTelemetry.risConfigs.get(phaseRis.id) : null;
   phaseStripLabel.textContent = phaseRis ? `${phaseRis.label} Phase Profile θₙ` : 'RIS Phase Profile θₙ';
-  drawPhaseStrip(phaseCanvas, phaseCfg ? phaseCfg.theta : null, params.risMode === 'off' || !phaseCfg);
+  if (phaseCanvas.offsetWidth) drawPhaseStrip(phaseCanvas, phaseCfg ? phaseCfg.theta : null, params.risMode === 'off' || !phaseCfg);
 
-  drawFadingChart(fadingChartCanvas, fadingHistory, world.receivers);
-  drawThroughputBars(barChartCanvas, lastTelemetry);
+  if (fadingChartCanvas.offsetWidth) {
+    drawFadingChart(fadingChartCanvas, fadingHistory, world.receivers);
+    drawThroughputBars(barChartCanvas, lastTelemetry);
+  }
   updateTelemetryUI(lastTelemetry);
   renderActiveValueChart();
 
@@ -2324,9 +2326,7 @@ function pushMetricSnapshot(tel) {
   const avgGain = tel.rxResults.length > 0
     ? tel.rxResults.reduce((s, r) => s + r.gainDb, 0) / tel.rxResults.length
     : 0;
-  const ratio = tel.baseSumRateMbps > 0.5
-    ? tel.sumRateMbps / tel.baseSumRateMbps
-    : tel.sumRateMbps > 1 ? 10 : 1;
+  const ratio = tel.baseSumRateMbps > 0.5 ? tel.sumRateMbps / tel.baseSumRateMbps : null;
 
   const rxSnap = {};
   for (const res of tel.rxResults) {
@@ -2372,7 +2372,7 @@ function pushMetricSnapshot(tel) {
     atmFade: tel.weatherInfo ? tel.weatherInfo.attenPer100mDb : 0,
     uavJitter: tel.weatherInfo ? -tel.weatherInfo.maxUavJitterDb : 0,
     txSector: Number(txSectorSlider ? txSectorSlider.value : 42),
-    beamSplit: Math.round(((tel.effectiveSplit != null ? tel.effectiveSplit : params.splitRatio) || 0.5) * 100),
+    beamSplit: Math.round((tel.effectiveSplit ?? params.splitRatio) * 100),
     elementsN: ELEMENT_PRESETS[params.elementPresetIdx].n,
     quantBits: params.quantBits === 0 ? 8 : params.quantBits,
     freqGhz: params.freqGhz,
@@ -2562,6 +2562,7 @@ function attachValueChartTrigger(valEl, metricKey, opts = {}) {
   btn.dataset.chartKey = metricKey;
   btn.title = 'Show live chart for this value';
   btn.innerHTML = CHART_ICON_SVG;
+  btn.setAttribute('aria-label', 'Chart ' + (resolveMetricSpec(metricKey)?.title || metricKey));
 
   if (opts.noWrap) {
     valEl.insertAdjacentElement('afterend', btn);
@@ -2619,7 +2620,7 @@ function openValueChart(metricKey) {
   valueChartState.activeKey = metricKey;
   valueChartState.paused = false;
   valueChartState.frozenPoints = null;
-  if (vcpPauseBtn) vcpPauseBtn.textContent = '⏸';
+  if (vcpPauseBtn) vcpPauseBtn.innerHTML = icon('pause');
   if (vcpLiveBadge) {
     vcpLiveBadge.textContent = '● LIVE';
     vcpLiveBadge.classList.remove('paused');
@@ -2673,7 +2674,10 @@ function renderActiveValueChart() {
     hoverNormX: valueChartState.hoverNormX
   });
 
-  if (stats) {
+  if (!stats) {
+    for (const value of [vcpCurVal, vcpAvgVal, vcpMinVal, vcpMaxVal]) value.textContent = '—';
+    vcpRefBox.style.display = 'none';
+  } else {
     const dec = spec.decimals != null ? spec.decimals : 1;
     const u = spec.unit ? ` ${spec.unit}` : '';
     vcpCurVal.textContent = `${stats.current.toFixed(dec)}${u}`;
@@ -2709,12 +2713,12 @@ if (vcpPauseBtn) {
     valueChartState.paused = !valueChartState.paused;
     if (valueChartState.paused && spec) {
       valueChartState.frozenPoints = extractSeriesForSpec(spec);
-      vcpPauseBtn.textContent = '▶';
-      vcpLiveBadge.textContent = '⏸ PAUSED';
+      vcpPauseBtn.innerHTML = icon('play');
+      vcpLiveBadge.textContent = 'PAUSED';
       vcpLiveBadge.classList.add('paused');
     } else {
       valueChartState.frozenPoints = null;
-      vcpPauseBtn.textContent = '⏸';
+      vcpPauseBtn.innerHTML = icon('pause');
       vcpLiveBadge.textContent = '● LIVE';
       vcpLiveBadge.classList.remove('paused');
     }
@@ -2724,14 +2728,22 @@ if (vcpPauseBtn) {
 
 if (vcpPngBtn) {
   vcpPngBtn.addEventListener('click', () => {
-    if (!valueChartCanvas || !valueChartCanvas.toDataURL) return;
+    if (!valueChartCanvas) return;
     const safeName = (vcpTitle.textContent || 'metric_chart').replace(/[^a-z0-9]+/gi, '_').replace(/^_|_$/g, '');
-    const a = document.createElement('a');
-    a.href = valueChartCanvas.toDataURL('image/png');
-    a.download = `RIS_Chart_${safeName}.png`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+    valueChartCanvas.toBlob(blob => {
+      if (!blob) {
+        showRecordToast('The chart could not be saved. Try exporting again.', false, 4500);
+        return;
+      }
+      const a = document.createElement('a');
+      const url = URL.createObjectURL(blob);
+      a.href = url;
+      a.download = `RIS_Chart_${safeName}.png`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    }, 'image/png');
   });
 }
 
@@ -2818,14 +2830,9 @@ const sceneRecorder = {
 
 function pickSupportedVideoMime() {
   if (typeof MediaRecorder === 'undefined') return '';
-  const candidates = [
-    'video/mp4;codecs=avc1.42E01E',
-    'video/mp4;codecs=avc1',
-    'video/mp4',
-    'video/webm;codecs=vp9',
-    'video/webm;codecs=vp8',
-    'video/webm'
-  ];
+  // Let the browser select an encoder profile for the actual capture size.
+  // A fixed H.264 level can reject a tall or high-DPI canvas after start().
+  const candidates = ['video/webm;codecs=vp8', 'video/webm;codecs=vp9', 'video/mp4', 'video/webm'];
   for (const mime of candidates) {
     try {
       if (!MediaRecorder.isTypeSupported || MediaRecorder.isTypeSupported(mime)) {
@@ -2890,11 +2897,12 @@ function compositeRecordingFrame(tel) {
     const barY = cbY + 24;
     const barH = cbH - 34;
     const grad = rctx.createLinearGradient(0, barY, 0, barY + barH);
-    grad.addColorStop(0.0, '#fef08a');
-    grad.addColorStop(0.25, '#f97316');
-    grad.addColorStop(0.52, '#db2777');
-    grad.addColorStop(0.76, '#6d28d9');
-    grad.addColorStop(1.0, '#0f172a');
+    grad.addColorStop(0, '#fef39e');
+    grad.addColorStop(.10, '#fbb224');
+    grad.addColorStop(.28, '#e45236');
+    grad.addColorStop(.52, '#932076');
+    grad.addColorStop(.75, '#31166c');
+    grad.addColorStop(1, '#090d1c');
     rctx.fillStyle = grad;
     rctx.fillRect(barX, barY, 12, barH);
     rctx.strokeStyle = 'rgba(255,255,255,0.18)';
@@ -2949,7 +2957,7 @@ function syncRecordingButtonsUI(elapsedText = '') {
     btnRecordScene.classList.toggle('recording', sceneRecorder.active);
   }
   if (recordBtnLabel) {
-    recordBtnLabel.textContent = sceneRecorder.active ? `Stop (${elapsedText || '00:00'})` : 'Record Scene';
+    recordBtnLabel.textContent = sceneRecorder.active ? `Stop (${elapsedText || '00:00'})` : 'Record';
   }
   if (btnCamRecord) {
     btnCamRecord.classList.toggle('recording', sceneRecorder.active);
@@ -2974,7 +2982,7 @@ function showRecordToast(html, isSaved = false, autoHideMs = 0) {
 }
 
 function startSceneRecording() {
-  if (sceneRecorder.active) return;
+  if (sceneRecorder.recorder) return;
 
   if (!sceneRecorder.canvas) {
     sceneRecorder.canvas = document.createElement('canvas');
@@ -2989,10 +2997,9 @@ function startSceneRecording() {
   // Size offscreen recording canvas to crisp HD even pixel dimensions (even WxH required for H.264 MP4!)
   const stageRect = canvasStageEl ? canvasStageEl.getBoundingClientRect() : { width: 1280, height: 720 };
   const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const rawW = Math.max(640, Math.min(1920, Math.round((stageRect.width || 1280) * dpr)));
-  const rawH = Math.max(360, Math.min(1080, Math.round((stageRect.height || 720) * dpr)));
-  sceneRecorder.canvas.width = rawW & ~1;
-  sceneRecorder.canvas.height = rawH & ~1;
+  const scale = Math.min(dpr, 1920 / stageRect.width, 1080 / stageRect.height);
+  sceneRecorder.canvas.width = Math.max(2, Math.round(stageRect.width * scale) & ~1);
+  sceneRecorder.canvas.height = Math.max(2, Math.round(stageRect.height * scale) & ~1);
 
   // Render initial frame before starting stream so frame 0 is vibrant
   compositeRecordingFrame(lastTelemetry);
@@ -3005,7 +3012,13 @@ function startSceneRecording() {
       ? new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 8000000 })
       : new MediaRecorder(stream, { videoBitsPerSecond: 8000000 });
   } catch (_) {
-    recorder = new MediaRecorder(stream);
+    try {
+      recorder = new MediaRecorder(stream);
+    } catch (error) {
+      stream.getTracks().forEach(track => track.stop());
+      showRecordToast('No video encoder available in this browser.', false, 5000);
+      return;
+    }
   }
 
   sceneRecorder.active = true;
@@ -3021,6 +3034,9 @@ function startSceneRecording() {
   };
 
   recorder.onstop = () => {
+    sceneRecorder.active = false;
+    sceneRecorder.recorder = null;
+    syncRecordingButtonsUI();
     const finalMime = sceneRecorder.mimeType || 'video/webm';
     const blob = new Blob(sceneRecorder.chunks, { type: finalMime });
     sceneRecorder.chunks = [];
@@ -3067,9 +3083,18 @@ function startSceneRecording() {
     }
   };
 
-  recorder.start(250);
+  try {
+    recorder.start(250);
+  } catch (error) {
+    stream.getTracks().forEach(track => track.stop());
+    sceneRecorder.active = false;
+    sceneRecorder.recorder = null;
+    sceneRecorder.stream = null;
+    showRecordToast('Recording failed to start. Try a different browser or a smaller scene.', false, 5000);
+    return;
+  }
   syncRecordingButtonsUI('00:00');
-  showRecordToast('<span class="rec-dot"></span> REC 00:00 • Recording Live Scene (click Stop to save video)');
+  showRecordToast('<span class="rec-dot"></span> REC 00:00 <button data-stop>Stop and save</button>');
 }
 
 function stopSceneRecording() {
@@ -3094,10 +3119,14 @@ function compositeAndStepRecording(now, tel) {
     const dur = formatRecDuration(elapsedSec);
     syncRecordingButtonsUI(dur);
     if (recordToast && sceneRecorder.active) {
-      recordToast.innerHTML = `<span class="rec-dot"></span> REC ${dur} • Recording Live Scene (click Stop to save video)`;
+      recordToast.innerHTML = `<span class="rec-dot"></span> REC ${dur} <button data-stop>Stop and save</button>`;
     }
   }
 }
+
+recordToast.addEventListener('click', e => {
+  if (e.target.closest('[data-stop]')) stopSceneRecording();
+});
 
 if (btnRecordScene) {
   btnRecordScene.addEventListener('click', toggleSceneRecording);
@@ -3162,20 +3191,11 @@ function syncFullscreenButtonsUI() {
   if (btnFullscreen) {
     btnFullscreen.classList.toggle('active', anyFs);
   }
-  if (fullscreenIcon) {
-    fullscreenIcon.textContent = anyFs ? '🗗' : '⛶';
-  }
-  if (fullscreenBtnLabel) {
-    fullscreenBtnLabel.textContent = anyFs ? 'Exit Full Screen' : 'Full Screen';
-  }
-  if (btnCamFullscreen) {
-    btnCamFullscreen.classList.toggle('active', isSceneFs);
-    btnCamFullscreen.textContent = isSceneFs ? '🗗 Exit Full Scene' : '⛶ Full Scene';
-  }
-  if (btnStageFullscreen) {
-    btnStageFullscreen.classList.toggle('active', isSceneFs);
-    btnStageFullscreen.textContent = isSceneFs ? '🗗 Exit Full Screen' : '⛶ Full Scene';
-  }
+  btnFullscreen.innerHTML = icon(anyFs ? 'collapse' : 'expand');
+  btnFullscreen.setAttribute('aria-label', anyFs ? 'Exit full screen' : 'Full screen');
+  btnStageFullscreen.innerHTML = icon(isSceneFs ? 'collapse' : 'focus');
+  btnStageFullscreen.title = isSceneFs ? 'Exit full scene' : 'Expand scene';
+  btnStageFullscreen.setAttribute('aria-label', btnStageFullscreen.title);
 }
 
 function toggleStudioFullscreen() {
@@ -3243,7 +3263,30 @@ document.addEventListener('fullscreenchange', onNativeFullscreenChange);
 document.addEventListener('webkitfullscreenchange', onNativeFullscreenChange);
 
 // --- Boot ---
+initStudio(params, renderer3D, () => { if (uiState.toolMode) setToolMode(null); });
+if (!renderer3D.gl) {
+  btnView3D.disabled = true;
+  btnView3D.title = 'WebGL is unavailable. Use the 2D map.';
+}
+for (const canvas of [simCanvas, simCanvas3D]) {
+  canvas.addEventListener('pointerleave', () => { uiState.hoverWorld = null; });
+  canvas.addEventListener('pointercancel', () => {
+    uiState.drag3D = uiState.dragTarget = uiState.draftRoad = uiState.draftBuilding = null;
+    canvas.classList.remove('dragging');
+  });
+}
+new ResizeObserver(() => {
+  if (uiState.viewMode === '3d') renderer3D.resize();
+  else renderer2D.resize();
+}).observe(canvasStageEl);
+
 window.addEventListener('resize', () => {
+  if (valueChartPopup.style.left) {
+    valueChartPopup.style.left = '';
+    valueChartPopup.style.right = '';
+    valueChartPopup.style.top = '';
+    valueChartPopup.style.bottom = '';
+  }
   renderer2D.resize();
   renderer3D.resize();
 });
