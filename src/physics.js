@@ -1,5 +1,5 @@
 import { WORLD_W, WORLD_H } from './scenarios.js?v=7';
-import { getWeatherRfFactors, computeUavPointingLossDb } from './weather.js?v=7';
+import { getWeatherRfFactors, computeUavPointingLossDb } from './weather.js?v=10';
 
 const C_LIGHT = 3e8;
 const GT_LIN = Math.pow(10, 10 / 10); // 10 dBi gNB antenna gain

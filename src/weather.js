@@ -277,8 +277,9 @@ export function sweepUavMove(x0, y0, z0, x1, y1, z1, world) {
 
 /**
  * Step realistic 3D aerodynamic quadcopter physics for a single UAV:
- * - Wind drift & turbulent gusts
- * - Onboard PID stabilizer fighting wind (causes realistic pitch/roll tilt into wind + hover offset)
+ * - Wind load & turbulent gusts
+ * - Onboard station-keeping controller with wind-rejection thrust: Hover holds position, Orbit Patrol
+ *   slows against headwinds, neither drifts downwind (the airframe visibly tilts into the wind)
  * - Rain/snow aerodynamic drag slowing max cruise speed
  * - Vertical altitude bobbing in turbulence
  * - Hard 3D obstacle collision: hitting any building or tree brings the UAV to a complete halt!
@@ -337,9 +338,16 @@ export function stepUavAerodynamics(uav, dt, world, params, weather, manualCmd) 
 
   const wind = getLocalWind3D(uav.x, uav.y, uav.z, params.animTime, weather);
   const precipDrag = 1.0 + (weather.precip || 0) * (weather.type === 'snow' ? 0.45 : 0.28);
+  const dragCoeff = 0.42 * precipDrag;
+  // Snow/rain downdraft adds subtle downward push
+  const precipDown = -(weather.precip || 0) * (weather.type === 'snow' ? 1.8 : 2.6);
 
   // Desired target point based on flight mode or manual input
   let axCmd = 0, ayCmd = 0, azCmd = 0;
+  // Station-keeping flight controller: the onboard GNSS/IMU loop estimates the wind load and
+  // cancels it with extra thrust, so autonomous modes hold position instead of drifting downwind.
+  // Only free manual WASD flight is left exposed to the wind.
+  let windRejection = true;
 
   if (hasManualInput) {
     const maxManualSpd = 15.5 / precipDrag;
@@ -356,27 +364,45 @@ export function stepUavAerodynamics(uav, dt, world, params, weather, manualCmd) 
       ayCmd = (desVy - uav.vy) * 4.2;
       uav.orbitCenter = { x: uav.x, y: uav.y };
       uav.heading = Math.atan2(manualCmd.fy, manualCmd.fx);
+      windRejection = false;
     }
+    uav._pauseHold = null;
     uav.targetZ = Math.max(2, Math.min(46, uav.targetZ + manualCmd.dz * 12.5 * dt));
   } else if (params.trafficEnabled) {
+    uav._pauseHold = null;
     let goalX = uav.orbitCenter ? uav.orbitCenter.x : uav.x;
     let goalY = uav.orbitCenter ? uav.orbitCenter.y : uav.y;
+    let kp = 2.1;
+    let kd = 2.4;
 
     if (uav.flightMode === 'orbit') {
-      const orbitRate = 0.45 / precipDrag;
-      uav.orbitPhase = (uav.orbitPhase || 0) + dt * orbitRate;
       const c = uav.orbitCenter || { x: uav.x, y: uav.y };
       const r = uav.orbitRadius || 12;
+      const phase = uav.orbitPhase || 0;
+      // Headwind resistance: the patrol slows down in strong wind (most when flying straight into it),
+      // but a tailwind never speeds it up, so the drone keeps its circuit instead of being carried off.
+      const tanX = -Math.sin(phase) * r;
+      const tanY = Math.cos(phase) * r * 0.72;
+      const tanLen = Math.hypot(tanX, tanY) || 1;
+      const windH = Math.hypot(wind.wx, wind.wy);
+      const windStrength = Math.min(1, windH / 22);
+      const headwind = windH > 0.05 ? Math.max(0, -(tanX * wind.wx + tanY * wind.wy) / (tanLen * windH)) : 0;
+      const windResistance = Math.max(0.35, 1 - windStrength * (0.22 + 0.45 * headwind));
+      uav.orbitResistance = windResistance;
+      const orbitRate = (0.45 / precipDrag) * windResistance;
+      uav.orbitPhase = phase + dt * orbitRate;
       goalX = Math.max(8, Math.min(WORLD_W - 8, c.x + Math.cos(uav.orbitPhase) * r));
       goalY = Math.max(8, Math.min(WORLD_H - 8, c.y + Math.sin(uav.orbitPhase) * r * 0.72));
     } else if (uav.flightMode === 'follow' && world.receivers[0]) {
       goalX = world.receivers[0].x;
       goalY = world.receivers[0].y;
+    } else {
+      // Hover Stationary: stiffer station-keeping loop locks the drone onto its hold point.
+      kp = 3.2;
+      kd = 3.0;
     }
+    if (uav.flightMode !== 'orbit') uav.orbitResistance = 1;
 
-    // PD position controller (finite stiffness -> strong wind genuinely pushes UAV downwind!)
-    const kp = 2.1;
-    const kd = 2.4;
     axCmd = (goalX - uav.x) * kp - uav.vx * kd;
     ayCmd = (goalY - uav.y) * kp - uav.vy * kd;
 
@@ -384,9 +410,10 @@ export function stepUavAerodynamics(uav, dt, world, params, weather, manualCmd) 
       uav.heading = Math.atan2(uav.vy, uav.vx);
     }
   } else {
-    // Even when traffic paused, still damp velocity cleanly
-    axCmd = -uav.vx * 3.5;
-    ayCmd = -uav.vy * 3.5;
+    // Traffic paused: freeze the drone in place (position hold), never let the wind carry it away
+    if (!uav._pauseHold) uav._pauseHold = { x: uav.x, y: uav.y };
+    axCmd = (uav._pauseHold.x - uav.x) * 3.2 - uav.vx * 3.0;
+    ayCmd = (uav._pauseHold.y - uav.y) * 3.2 - uav.vy * 3.0;
   }
 
   // Altitude PID controller
@@ -396,13 +423,18 @@ export function stepUavAerodynamics(uav, dt, world, params, weather, manualCmd) 
   const relWx = wind.wx - uav.vx;
   const relWy = wind.wy - uav.vy;
   const relWz = wind.wz - uav.vz;
-  const dragCoeff = 0.42 * precipDrag;
-  // Snow/rain downdraft adds subtle downward push
-  const precipDown = -(weather.precip || 0) * (weather.type === 'snow' ? 1.8 : 2.6);
 
-  const ax = axCmd + relWx * dragCoeff;
-  const ay = ayCmd + relWy * dragCoeff;
-  const az = azCmd + relWz * dragCoeff * 0.75 + precipDown;
+  // Wind-rejection feed-forward thrust (cancels the wind + precipitation load in autonomous modes)
+  const compX = windRejection ? -wind.wx * dragCoeff : 0;
+  const compY = windRejection ? -wind.wy * dragCoeff : 0;
+  const compZ = windRejection ? -(wind.wz * dragCoeff * 0.75 + precipDown) : 0;
+  // Total rotor thrust the airframe must produce (drives the visible tilt into the wind)
+  const thrustX = axCmd + compX;
+  const thrustY = ayCmd + compY;
+
+  const ax = thrustX + relWx * dragCoeff;
+  const ay = thrustY + relWy * dragCoeff;
+  const az = azCmd + compZ + relWz * dragCoeff * 0.75 + precipDown;
 
   // Clamp thrust acceleration for realism
   const clampA = (v, lim) => Math.max(-lim, Math.min(lim, v));
@@ -455,8 +487,10 @@ export function stepUavAerodynamics(uav, dt, world, params, weather, manualCmd) 
   // Realistic quadcopter attitude (pitch & roll tilt into thrust/wind + gust vibration!)
   const gustVibX = Math.sin(params.animTime * 9.5 + uav.x * 0.3) * weather.windSpeed * 0.008;
   const gustVibY = Math.cos(params.animTime * 11.2 + uav.y * 0.3) * weather.windSpeed * 0.008;
-  const desiredTiltX = Math.max(-0.42, Math.min(0.42, (axCmd - relWx * 0.22) * 0.028 + gustVibX));
-  const desiredTiltY = Math.max(-0.42, Math.min(0.42, (ayCmd - relWy * 0.22) * 0.028 + gustVibY));
+  const leanX = windRejection ? thrustX * 0.028 : (axCmd - relWx * 0.22) * 0.028;
+  const leanY = windRejection ? thrustY * 0.028 : (ayCmd - relWy * 0.22) * 0.028;
+  const desiredTiltX = Math.max(-0.42, Math.min(0.42, leanX + gustVibX));
+  const desiredTiltY = Math.max(-0.42, Math.min(0.42, leanY + gustVibY));
 
   const attK = 1 - Math.exp(-dt * 10);
   uav.pitch += (desiredTiltX - uav.pitch) * attK;

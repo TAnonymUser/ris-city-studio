@@ -104,7 +104,8 @@ The default **3D View** features procedural daylight and dynamic weather sky exp
 
 ### 4. Weather & Aerodynamics Physics
 - 5 weather presets (**Clear**, **Windy**, **Rain**, **Snow**, **Storm**) plus continuous **Wind speed (`0–22 m/s`)**, **Wind direction (`0°–360°`)**, and **Precipitation (`0–100%`)** sliders.
-- **Drone Aerodynamics & RF Impact**: Models altitude wind-shear, turbulent gusts, precipitation drag, downwind hover drift, visible 3D UAV pitch/roll banking, frequency-dependent rain/snow atmospheric attenuation (severe at 28 GHz), wet foliage loss, wind-driven Doppler spread, and **UAV beam-pointing jitter loss**.
+- **Drone Aerodynamics & RF Impact**: Models altitude wind-shear, turbulent gusts, precipitation drag, visible 3D UAV pitch/roll banking into the wind, frequency-dependent rain/snow atmospheric attenuation (severe at 28 GHz), wet foliage loss, wind-driven Doppler spread, and **UAV beam-pointing jitter loss**.
+- **Wind-Rejecting Station Keeping**: An onboard flight controller cancels the wind load with extra rotor thrust. In **Hover Stationary** mode the drone stays locked in place even in storm-force wind (it only tilts into the wind). In **Orbit Patrol** the drone slows down in strong wind, most of all when flying into a headwind, but it is never carried downwind off its patrol circle. Pausing traffic also freezes drones in place. Only free manual `W A S D` flight is pushed by the wind.
 
 ### 5. Per-Value Live Charts, Scene Video Recording & Presentation Modes
 - **Click-Any-Value Chart Inspector**: Click any displayed metric or control value to open a draggable live time-series chart with `10s / 20s / 40s` windows, **Current / Avg / Min / Max** readouts, dashed reference traces, hover crosshair inspection, pause/freeze, and one-click **PNG** download.

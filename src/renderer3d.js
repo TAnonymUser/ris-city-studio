@@ -1,6 +1,6 @@
 import { WORLD_W, WORLD_H, getRoadBounds, roadsCross } from './scenarios.js?v=7';
 import { COLORMAP_LUT } from './renderer2d.js?v=8';
-import { WEATHER_PRESETS } from './weather.js?v=7';
+import { WEATHER_PRESETS } from './weather.js?v=10';
 
 const MAT_RGB = {
   concrete: { style: 1, side: [.93,.88,.79], top: [.72,.74,.72] },

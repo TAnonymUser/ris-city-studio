@@ -47,7 +47,7 @@ import {
   sweepUavMove,
   stepUavAerodynamics,
   WeatherParticles
-} from './weather.js?v=7';
+} from './weather.js?v=10';
 
 // --- DOM Elements ---
 const simCanvas = document.getElementById('simCanvas');
@@ -773,7 +773,8 @@ function rebuildEntityChipsAndInspector() {
     });
     document.getElementById('inspFlightMode').addEventListener('change', (e) => {
       sel.flightMode = e.target.value;
-      if (sel.flightMode === 'orbit') sel.orbitCenter = { x: sel.x, y: sel.y };
+      // Orbit patrols around the current spot; Hover Stationary locks the drone exactly where it is now.
+      if (sel.flightMode === 'orbit' || sel.flightMode === 'hover') sel.orbitCenter = { x: sel.x, y: sel.y };
       if (sel.halted && !checkUavCollision(sel.x, sel.y, sel.z, world)) {
         sel.halted = false;
         sel.haltedObstacle = null;
